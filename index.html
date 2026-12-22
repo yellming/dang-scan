@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -75,7 +76,7 @@
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
-      #appContainer, #toast, .no-print { display: none !important; }
+      #appContainer, #toast, #aiSettingsModal, .no-print { display: none !important; }
       #reportModal {
         position: static !important;
         display: block !important;
@@ -111,9 +112,17 @@
           <p class="truncate text-[11px] text-[#5f6368] leading-tight">실시간 혈당계 자동 스캐너</p>
         </div>
       </div>
-      <div id="scanStatusPill" class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#e8f0fe] px-3 py-1.5 text-[11px] font-semibold text-[#174ea6]">
-        <span id="scanStatusDot" class="h-1.5 w-1.5 rounded-full bg-[#1a73e8]"></span>
-        <span id="scanStatusLabel">카메라 준비 중</span>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <button id="openAiSettingsBtn" type="button" class="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[#e0e3e7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3c4043] shadow-xs transition hover:bg-[#f8f9fa]" title="AI 보조 설정">
+          <svg class="h-3.5 w-3.5 text-[#1a73e8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+          </svg>
+          <span id="modeBadgeLabel">로컬 OCR</span>
+        </button>
+        <div id="scanStatusPill" class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#e8f0fe] px-2.5 py-1.5 text-[11px] font-semibold text-[#174ea6]">
+          <span id="scanStatusDot" class="h-1.5 w-1.5 rounded-full bg-[#1a73e8]"></span>
+          <span id="scanStatusLabel">카메라 준비 중</span>
+        </div>
       </div>
     </header>
 
@@ -173,9 +182,14 @@
             <p id="liveStabilityText" class="truncate text-[10px] text-[#5f6368] tabular-nums">연속 2회 일치 시 자동 입력</p>
           </div>
         </div>
-        <button id="rescanBtn" type="button" class="shrink-0 rounded-full bg-[#e8f0fe] px-3 py-1.5 text-xs font-semibold text-[#174ea6] transition hover:bg-[#d3e3fd]">
-          다시 스캔
-        </button>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button id="aiReadNowBtn" type="button" class="hidden shrink-0 rounded-full bg-[#1a73e8] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1557b0]">
+            AI로 바로 읽기
+          </button>
+          <button id="rescanBtn" type="button" class="shrink-0 rounded-full bg-[#e8f0fe] px-3 py-1.5 text-xs font-semibold text-[#174ea6] transition hover:bg-[#d3e3fd]">
+            다시 스캔
+          </button>
+        </div>
       </div>
     </section>
 
@@ -430,6 +444,63 @@
   </div>
 
   <!-- Toast -->
+  <!-- AI Settings Modal (BYO Gemini API Key stored ONLY in localStorage) -->
+  <div id="aiSettingsModal" class="no-print hidden fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div id="aiSettingsDialog" class="w-full max-w-sm rounded-3xl border border-[#e0e3e7] bg-white p-5 shadow-xl">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#e8f0fe] text-[#1a73e8]">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+            </svg>
+          </span>
+          <div>
+            <h2 class="text-sm font-bold text-[#1f1f1f]">AI 보조 인식 설정</h2>
+            <p class="text-[11px] text-[#5f6368]">선택 사항 · Gemini Vision API</p>
+          </div>
+        </div>
+        <button id="closeAiSettingsBtn" type="button" class="rounded-full px-2.5 py-1 text-xs font-semibold text-[#5f6368] hover:bg-[#f1f3f4]">닫기</button>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label for="aiApiKeyInput" class="mb-1 block text-xs font-semibold text-[#3c4043]">Gemini API 키</label>
+          <input id="aiApiKeyInput" type="password" autocomplete="off" placeholder="AIza..." class="w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2.5 text-sm text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/15">
+        </div>
+
+        <div>
+          <label for="aiModelSelect" class="mb-1 block text-xs font-semibold text-[#3c4043]">모델 선택</label>
+          <select id="aiModelSelect" class="w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2 text-xs font-medium text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
+            <option value="gemini-2.5-flash">gemini-2.5-flash (권장 · 빠름)</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            <option value="custom">직접 입력…</option>
+          </select>
+          <input id="aiCustomModelInput" type="text" placeholder="예: gemini-2.5-flash-lite" class="mt-1.5 hidden w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2 text-xs text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
+        </div>
+
+        <label class="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[#e0e3e7] bg-[#f8f9fa] px-3.5 py-2.5">
+          <div>
+            <p class="text-xs font-semibold text-[#1f1f1f]">미인식 시 자동 AI 판독</p>
+            <p class="text-[10px] text-[#5f6368]">로컬 OCR이 2.6초 이상 못 읽을 때 자동 보조</p>
+          </div>
+          <input id="aiAutoToggle" type="checkbox" class="h-4 w-4 accent-[#1a73e8]" checked>
+        </label>
+
+        <div class="rounded-2xl border border-[#d3e3fd] bg-[#e8f0fe]/60 px-3 py-2.5 text-[11px] leading-relaxed text-[#174ea6]">
+          API 키는 GitHub이나 별도 서버로 전송되지 않고 이 기기 브라우저(<code>localStorage</code>)에만 저장됩니다. 공용 기기에서는 사용 후 삭제해 주세요.
+        </div>
+
+        <p id="aiSettingsStatus" class="hidden rounded-xl px-3 py-2 text-[11px] font-medium"></p>
+
+        <div class="flex gap-2 pt-1">
+          <button id="saveAiSettingsBtn" type="button" class="flex-1 rounded-full bg-[#1a73e8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1557b0]">저장</button>
+          <button id="testAiKeyBtn" type="button" class="rounded-full border border-[#e0e3e7] bg-white px-3.5 py-2 text-xs font-semibold text-[#3c4043] hover:bg-[#f8f9fa]">테스트</button>
+          <button id="clearAiKeyBtn" type="button" class="rounded-full border border-[#f6aea9] bg-[#fce8e6] px-3.5 py-2 text-xs font-semibold text-[#c5221f] hover:bg-[#fad2cf]">키 삭제</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 translate-y-4 rounded-full bg-[#1f1f1f] px-4 py-2 text-xs font-medium text-white opacity-0 shadow-lg transition-all duration-200"></div>
 
   <script>
@@ -611,6 +682,77 @@
         return { meanLum: sumLum / n, glareFrac: glareCnt / n };
       }
 
+      function refineDarkBodyToInnerLcd(lum, sat, sw, sh, minx, miny, maxx, maxy, scale, cx0, cy0) {
+        const bwBox = maxx - minx + 1, bhBox = maxy - miny + 1;
+        const boxArea = bwBox * bhBox;
+        const subL = new Float32Array(boxArea);
+        const subS = new Float32Array(boxArea);
+        for (let y = 0; y < bhBox; y++) {
+          const sr = (miny + y) * sw + minx, dr = y * bwBox;
+          for (let x = 0; x < bwBox; x++) { subL[dr + x] = lum[sr + x]; subS[dr + x] = sat[sr + x]; }
+        }
+        const p50Body = medianOf(subL);
+        const thrInner = Math.max(110.0, p50Body + 35.0);
+        const visited = new Uint8Array(boxArea);
+        const qx = new Int32Array(boxArea), qy = new Int32Array(boxArea);
+        const ptsX = new Float32Array(boxArea), ptsY = new Float32Array(boxArea);
+        let best = null, bestSc = -1e9;
+        const okPx = (i) => subL[i] >= thrInner && subL[i] <= 232.0 && subS[i] <= 50.0;
+
+        for (let y = 0; y < bhBox; y++) {
+          for (let x = 0; x < bwBox; x++) {
+            const si = y * bwBox + x;
+            if (visited[si] || !okPx(si)) continue;
+            let head = 0, tail = 0; qx[tail] = x; qy[tail] = y; tail++; visited[si] = 1;
+            let ix0 = x, ix1 = x, iy0 = y, iy1 = y, touches = 0, area = 0, sumX = 0, sumY = 0;
+            while (head < tail) {
+              const cx = qx[head], cy = qy[head]; head++;
+              ptsX[area] = cx; ptsY[area] = cy; area++; sumX += cx; sumY += cy;
+              if (cx < ix0) ix0 = cx; if (cx > ix1) ix1 = cx;
+              if (cy < iy0) iy0 = cy; if (cy > iy1) iy1 = cy;
+              if (cx <= 1 || cy <= 1 || cx >= bwBox - 2 || cy >= bhBox - 2) touches++;
+              if (cx + 1 < bwBox) { const ni = cy * bwBox + cx + 1; if (!visited[ni] && okPx(ni)) { visited[ni] = 1; qx[tail] = cx + 1; qy[tail] = cy; tail++; } }
+              if (cx - 1 >= 0) { const ni = cy * bwBox + cx - 1; if (!visited[ni] && okPx(ni)) { visited[ni] = 1; qx[tail] = cx - 1; qy[tail] = cy; tail++; } }
+              if (cy + 1 < bhBox) { const ni = (cy + 1) * bwBox + cx; if (!visited[ni] && okPx(ni)) { visited[ni] = 1; qx[tail] = cx; qy[tail] = cy + 1; tail++; } }
+              if (cy - 1 >= 0) { const ni = (cy - 1) * bwBox + cx; if (!visited[ni] && okPx(ni)) { visited[ni] = 1; qx[tail] = cx; qy[tail] = cy - 1; tail++; } }
+            }
+            if (area < boxArea * 0.10 || area > boxArea * 0.72) continue;
+            if (touches > Math.max(bwBox, bhBox) * 0.35) continue;
+            const ibw = ix1 - ix0 + 1, ibh = iy1 - iy0 + 1;
+            const fill = area / (ibw * ibh), aspect = ibw / Math.max(1, ibh);
+            if (fill < 0.58 || aspect < 0.48 || aspect > 1.80) continue;
+            const innerArr = [];
+            for (let ry = iy0; ry <= iy1; ry++) {
+              const row = ry * bwBox;
+              for (let rx = ix0; rx <= ix1; rx++) innerArr.push(subL[row + rx]);
+            }
+            const ip50 = medianOf(innerArr);
+            let fgCnt = 0;
+            for (let k = 0; k < innerArr.length; k++) if (innerArr[k] < ip50 - 20.0) fgCnt++;
+            const fgFrac = fgCnt / innerArr.length;
+            if (fgFrac < 0.02 || fgFrac > 0.48) continue;
+            const mxLoc = sumX / area, myLoc = sumY / area;
+            const mx = minx + mxLoc, my = miny + myLoc;
+            const dist = Math.hypot((mx - cx0) / sw, (my - cy0) / sh);
+            let mu20 = 0, mu02 = 0, mu11 = 0;
+            for (let k = 0; k < area; k++) {
+              const dx = ptsX[k] - mxLoc, dy = ptsY[k] - myLoc;
+              mu20 += dx * dx; mu02 += dy * dy; mu11 += dx * dy;
+            }
+            const deg = (0.5 * Math.atan2(2 * mu11, mu20 - mu02)) * (180 / Math.PI);
+            let tiltDeg = deg > 0 ? (deg - 90.0) : (deg + 90.0);
+            if (Math.abs(tiltDeg) > 35) tiltDeg = 0.0;
+            const score = Math.min(1.0, area / Math.max(1.0, boxArea * 0.28)) * 0.42 +
+              fill * 0.44 + Math.min(1.0, fgFrac / 0.12) * 0.45 + 0.28 - dist * 0.45;
+            if (score > bestSc) {
+              bestSc = score;
+              best = { center: [mx / scale, my / scale], size: [ibw / scale, ibh / scale], areaFrac: area / (sw * sh), tiltDeg, inverted: false, mode: 'inner_lcd', score };
+            }
+          }
+        }
+        return best;
+      }
+
       function findLcdCandidates(srcCanvas) {
         const W = srcCanvas.width, H = srcCanvas.height;
         const scale = Math.min(1.0, 180.0 / Math.max(W, H));
@@ -642,6 +784,7 @@
           ['normal', 50, 165, false],
           ['normal', 50, 185, false],
           ['normal', 40, 200, false],
+          ['normal', 130, 220, false],
           ['normal', 25, 130, false],
           ['green',  90, 218, false],
           ['inv',    30, 115, true],
@@ -680,10 +823,18 @@
                 if (cy + 1 < sh) { const ni = (cy + 1) * sw + cx; if (!visited[ni] && matchPixel(ni, mode, thrMin, thrMax)) { visited[ni] = 1; qx[tail] = cx; qy[tail] = cy + 1; tail++; } }
                 if (cy - 1 >= 0) { const ni = (cy - 1) * sw + cx; if (!visited[ni] && matchPixel(ni, mode, thrMin, thrMax)) { visited[ni] = 1; qx[tail] = cx; qy[tail] = cy - 1; tail++; } }
               }
-              if (area < imgArea * 0.025 || area > imgArea * 0.48 || touches > 12) continue;
+              if (area < imgArea * 0.020 || area > imgArea * 0.48 || touches > 12) continue;
               const bw = maxx - minx + 1, bh = maxy - miny + 1;
               const fill = area / (bw * bh), aspect = bw / bh;
               if (fill < 0.52 || aspect < 0.48 || aspect > 1.85) continue;
+              if (isInv) {
+                const inner = refineDarkBodyToInnerLcd(lum, sat, sw, sh, minx, miny, maxx, maxy, scale, cx0, cy0);
+                if (inner) {
+                  const kIn = `${Math.round(inner.center[0] / 25)},${Math.round(inner.center[1] / 25)},${Math.round(inner.size[0] / 25)},${Math.round(inner.size[1] / 25)},0`;
+                  if (!seen.has(kIn)) { seen.add(kIn); cands.push(inner); }
+                  continue;
+                }
+              }
               const mx = sumX / area, my = sumY / area;
               const dist = Math.hypot((mx - cx0) / sw, (my - cy0) / sh);
               const subArr = [];
@@ -737,8 +888,9 @@
 
       function cropAndDeskewLcd(srcCanvas, lcd) {
         const [cx, cy] = lcd.center, [bw, bh] = lcd.size;
-        const cw = Math.max(32, Math.round(bw * 0.94));
-        const ch = Math.max(32, Math.round(bh * 0.92));
+        const isInner = lcd.mode === 'inner_lcd';
+        const cw = Math.max(32, Math.round(bw * (isInner ? 1.08 : 0.94)));
+        const ch = Math.max(32, Math.round(bh * (isInner ? 1.02 : 0.92)));
         const out = document.createElement('canvas');
         out.width = cw; out.height = ch;
         const ctx = out.getContext('2d');
@@ -990,7 +1142,7 @@
           if (y0 === -1) continue;
           const sh = y1 - y0 + 1, sw = x1 - x0 + 1;
           if (mass < minMass) continue;
-          if ((x0 <= 3 || x1 >= w - 4) && sw < Math.max(10, Math.floor(h * 0.16))) continue;
+          if ((x0 <= 2 || x1 >= w - 3) && sw < Math.max(8, Math.floor(h * 0.12))) continue;
           const isGlareTop = y0 < h * 0.25 && sh >= h * 0.35 && sw >= h * 0.25;
           if (!(sh >= h * 0.62 || isGlareTop)) continue;
           filtered.push([x0, x1]);
@@ -1191,7 +1343,18 @@
 
           const fq = analyzeFrameQuality(offCanvas);
           const cands = findLcdCandidates(offCanvas);
+          const maybeTriggerAutoAi = () => {
+            const cfg = getAiConfig();
+            if (!cfg.apiKey || !cfg.autoOn || isAiBusy || isLocked) return;
+            const now = Date.now();
+            if (!localMissSince) localMissSince = now;
+            if (now - localMissSince >= AI_TRIGGER_AFTER_MS && now - lastAiCallAt >= AI_COOLDOWN_MS) {
+              callGeminiVisionOnCurrentFrame(false);
+            }
+          };
+
           if (!cands.length) {
+            maybeTriggerAutoAi();
             drawLiveOverlay(null, vw, vh);
             lastCandidate = '';
             streakCount = 0;
@@ -1244,6 +1407,7 @@
           }
 
           if (!best) {
+            maybeTriggerAutoAi();
             const topLcd = cands[0];
             drawLiveOverlay(topLcd, vw, vh, '#4285f4');
             lastCandidate = '';
@@ -1265,6 +1429,7 @@
             el.liveDetectText.textContent = `감지: ${best.segStr} mg/dL (${Math.round(best.avgConf * 100)}%)`;
             el.liveStabilityText.textContent = `안정 확인 ${streakCount}/${STABLE_FRAMES_REQUIRED}`;
             drawLiveOverlay(best.lcd, vw, vh, streakCount >= STABLE_FRAMES_REQUIRED ? '#34a853' : '#1a73e8');
+            localMissSince = 0;
             if (streakCount >= STABLE_FRAMES_REQUIRED) {
               lockRecognizedValue(best.segStr, Math.round(best.avgConf * 100));
             }
@@ -1309,6 +1474,7 @@
         isLocked = false;
         lastCandidate = '';
         streakCount = 0;
+        localMissSince = 0;
         el.lockedOverlay.classList.add('hidden');
         el.viewfinderHint.classList.remove('hidden');
         if (stream) {
@@ -1654,8 +1820,249 @@
       });
       [el.reportNameInput, el.tirLowInput, el.tirHighInput].forEach(inp => inp.addEventListener('input', renderReport));
 
+      // ============================================================
+      // OPTIONAL BYO GEMINI VISION AI HYBRID FALLBACK (localStorage ONLY)
+      // ============================================================
+      const AI_KEY_STORAGE = 'dangscan_gemini_api_key';
+      const AI_MODEL_STORAGE = 'dangscan_gemini_model';
+      const AI_AUTO_STORAGE = 'dangscan_gemini_auto';
+      const AI_COOLDOWN_MS = 3500;
+      const AI_TRIGGER_AFTER_MS = 2600;
+
+      const aiEl = {
+        openBtn: document.getElementById('openAiSettingsBtn'),
+        modeBadge: document.getElementById('modeBadgeLabel'),
+        readNowBtn: document.getElementById('aiReadNowBtn'),
+        modal: document.getElementById('aiSettingsModal'),
+        closeBtn: document.getElementById('closeAiSettingsBtn'),
+        keyInput: document.getElementById('aiApiKeyInput'),
+        modelSelect: document.getElementById('aiModelSelect'),
+        customModelInput: document.getElementById('aiCustomModelInput'),
+        autoToggle: document.getElementById('aiAutoToggle'),
+        status: document.getElementById('aiSettingsStatus'),
+        saveBtn: document.getElementById('saveAiSettingsBtn'),
+        testBtn: document.getElementById('testAiKeyBtn'),
+        clearBtn: document.getElementById('clearAiKeyBtn'),
+      };
+
+      let isAiBusy = false;
+      let lastAiCallAt = 0;
+      let localMissSince = 0;
+
+      function getAiConfig() {
+        try {
+          const apiKey = (localStorage.getItem(AI_KEY_STORAGE) || '').trim();
+          const model = (localStorage.getItem(AI_MODEL_STORAGE) || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+          const autoRaw = localStorage.getItem(AI_AUTO_STORAGE);
+          const autoOn = autoRaw === null ? true : autoRaw === '1';
+          return { apiKey, model, autoOn };
+        } catch {
+          return { apiKey: '', model: 'gemini-2.5-flash', autoOn: false };
+        }
+      }
+
+      function syncAiBadge() {
+        const { apiKey } = getAiConfig();
+        if (apiKey) {
+          aiEl.modeBadge.textContent = 'OCR + AI 보조';
+          aiEl.readNowBtn.classList.remove('hidden');
+        } else {
+          aiEl.modeBadge.textContent = '로컬 OCR';
+          aiEl.readNowBtn.classList.add('hidden');
+        }
+      }
+
+      function setAiSettingsStatus(kind, msg) {
+        aiEl.status.classList.remove('hidden');
+        aiEl.status.textContent = msg;
+        if (kind === 'ok') {
+          aiEl.status.className = 'rounded-xl bg-[#e6f4ea] px-3 py-2 text-[11px] font-semibold text-[#137333]';
+        } else if (kind === 'err') {
+          aiEl.status.className = 'rounded-xl bg-[#fce8e6] px-3 py-2 text-[11px] font-semibold text-[#c5221f]';
+        } else {
+          aiEl.status.className = 'rounded-xl bg-[#e8f0fe] px-3 py-2 text-[11px] font-semibold text-[#174ea6]';
+        }
+      }
+
+      function getSelectedAiModel() {
+        return aiEl.modelSelect.value === 'custom'
+          ? (aiEl.customModelInput.value.trim() || 'gemini-2.5-flash')
+          : aiEl.modelSelect.value;
+      }
+
+      function openAiSettings() {
+        const { apiKey, model, autoOn } = getAiConfig();
+        aiEl.keyInput.value = apiKey;
+        if (model === 'gemini-2.5-flash' || model === 'gemini-2.0-flash') {
+          aiEl.modelSelect.value = model;
+          aiEl.customModelInput.classList.add('hidden');
+        } else {
+          aiEl.modelSelect.value = 'custom';
+          aiEl.customModelInput.value = model;
+          aiEl.customModelInput.classList.remove('hidden');
+        }
+        aiEl.autoToggle.checked = autoOn;
+        aiEl.status.classList.add('hidden');
+        aiEl.modal.classList.remove('hidden');
+      }
+
+      async function callGeminiVisionOnCurrentFrame(manual = false) {
+        const { apiKey, model } = getAiConfig();
+        if (!apiKey || isAiBusy || isLocked) return;
+        const vw = el.cameraVideo.videoWidth;
+        const vh = el.cameraVideo.videoHeight;
+        if (!vw || !vh) {
+          if (manual) showToast('카메라 화면을 불러온 뒤 다시 눌러주세요');
+          return;
+        }
+        const now = Date.now();
+        if (!manual && now - lastAiCallAt < AI_COOLDOWN_MS) return;
+        isAiBusy = true;
+        lastAiCallAt = now;
+        el.liveDetectText.textContent = 'AI로 혈당 수치 판독 중…';
+
+        try {
+          const cap = document.createElement('canvas');
+          const sc = Math.min(1.0, 640 / Math.max(vw, vh));
+          cap.width = Math.round(vw * sc);
+          cap.height = Math.round(vh * sc);
+          cap.getContext('2d').drawImage(el.cameraVideo, 0, 0, cap.width, cap.height);
+          const base64Data = cap.toDataURL('image/jpeg', 0.78).split(',')[1];
+
+          const prompt = [
+            'You are reading a digital blood glucose meter LCD screen from a camera photo.',
+            'Extract ONLY the single largest main blood glucose numeric reading shown on the primary centered meter.',
+            'Ignore battery icons, dates, times, mg/dL or mmol/L text, brand names, watermarks, browser UI, or partial secondary meters on the edges.',
+            'Return ONLY strict JSON with no markdown:',
+            '{"value": number|null, "unit": "mg/dL"|"mmol/L"|null, "confidence": "high"|"low"}'
+          ].join(' ');
+
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: 'image/jpeg', data: base64Data } },
+                ],
+              }],
+              generationConfig: { temperature: 0, maxOutputTokens: 80, responseMimeType: 'application/json' },
+            }),
+          });
+
+          if (!res.ok) {
+            if (res.status === 400 || res.status === 403) {
+              showToast('Gemini API 키가 올바르지 않거나 권한이 없습니다');
+            } else if (res.status === 429) {
+              showToast('AI 호출 한도를 초과했습니다. 잠시 후 다시 시도하세요');
+            } else {
+              showToast(`AI 요청 실패 (${res.status})`);
+            }
+            return;
+          }
+
+          const data = await res.json();
+          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) {
+            if (manual) showToast('AI가 화면에서 숫자를 찾지 못했습니다');
+            return;
+          }
+          const parsed = JSON.parse(jsonMatch[0]);
+          const val = Number(parsed?.value);
+          const unit = parsed?.unit === 'mmol/L' ? 'mmol/L' : 'mg/dL';
+          const okRange = unit === 'mmol/L'
+            ? (!Number.isNaN(val) && val >= 1.1 && val <= 33.3)
+            : (!Number.isNaN(val) && val >= 20 && val <= 600);
+
+          if (okRange) {
+            const valStr = unit === 'mmol/L' ? val.toFixed(1) : String(Math.round(val));
+            if (unit !== selectedUnit) {
+              selectedUnit = unit;
+              document.querySelectorAll('.unit-btn').forEach(b => {
+                b.className = b.dataset.unit === selectedUnit
+                  ? 'unit-btn flex-1 rounded-full bg-[#1a73e8] text-xs font-semibold text-white transition'
+                  : 'unit-btn flex-1 rounded-full border border-[#e0e3e7] bg-white text-xs font-semibold text-[#5f6368] transition hover:bg-[#f8f9fa]';
+              });
+            }
+            localMissSince = 0;
+            lockRecognizedValue(valStr, parsed?.confidence === 'high' ? 95 : 75);
+            el.verifyHint.textContent = 'AI 보조 인식 · 기기와 대조 후 저장';
+            el.verifyHint.className = 'rounded-full bg-[#e8f0fe] px-2.5 py-0.5 text-[11px] font-semibold text-[#174ea6]';
+            el.lockedBadgeText.textContent = `AI 인식 완료 · ${valStr}`;
+          } else if (manual) {
+            showToast('혈당계 숫자가 뚜렷하게 보이도록 비춘 뒤 다시 눌러주세요');
+          }
+        } catch (err) {
+          console.warn('Gemini Vision fallback error:', err);
+          if (manual) showToast('네트워크 오류로 AI 판독에 실패했습니다');
+        } finally {
+          isAiBusy = false;
+        }
+      }
+
+      aiEl.openBtn.addEventListener('click', openAiSettings);
+      aiEl.closeBtn.addEventListener('click', () => aiEl.modal.classList.add('hidden'));
+      aiEl.modal.addEventListener('click', e => { if (e.target === aiEl.modal) aiEl.modal.classList.add('hidden'); });
+      aiEl.modelSelect.addEventListener('change', () => {
+        aiEl.customModelInput.classList.toggle('hidden', aiEl.modelSelect.value !== 'custom');
+      });
+      aiEl.saveBtn.addEventListener('click', () => {
+        const key = aiEl.keyInput.value.trim();
+        const model = getSelectedAiModel();
+        try {
+          if (key) localStorage.setItem(AI_KEY_STORAGE, key);
+          else localStorage.removeItem(AI_KEY_STORAGE);
+          localStorage.setItem(AI_MODEL_STORAGE, model);
+          localStorage.setItem(AI_AUTO_STORAGE, aiEl.autoToggle.checked ? '1' : '0');
+          syncAiBadge();
+          setAiSettingsStatus('ok', key ? `저장됨 (${model})` : '키가 비어 있어 로컬 OCR 전용으로 전환되었습니다');
+          showToast(key ? 'AI 보조 설정이 저장되었습니다' : '로컬 OCR 전용 모드로 전환되었습니다');
+        } catch {
+          setAiSettingsStatus('err', '브라우저 저장소(localStorage)에 저장하지 못했습니다');
+        }
+      });
+      aiEl.clearBtn.addEventListener('click', () => {
+        try {
+          localStorage.removeItem(AI_KEY_STORAGE);
+          aiEl.keyInput.value = '';
+          syncAiBadge();
+          setAiSettingsStatus('info', 'API 키가 이 기기에서 삭제되었습니다');
+          showToast('API 키를 삭제했습니다');
+        } catch {
+          setAiSettingsStatus('err', '키 삭제에 실패했습니다');
+        }
+      });
+      aiEl.testBtn.addEventListener('click', async () => {
+        const key = aiEl.keyInput.value.trim();
+        const model = getSelectedAiModel();
+        if (!key) { setAiSettingsStatus('err', '먼저 API 키를 입력해 주세요'); return; }
+        setAiSettingsStatus('info', '연결 테스트 중…');
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: 'Reply with OK' }] }],
+              generationConfig: { maxOutputTokens: 8 },
+            }),
+          });
+          if (res.ok) setAiSettingsStatus('ok', `연결 성공! (${model})`);
+          else if (res.status === 400 || res.status === 403) setAiSettingsStatus('err', 'API 키가 유효하지 않거나 권한이 없습니다');
+          else if (res.status === 429) setAiSettingsStatus('err', '할당량 초과(429) — 잠시 후 다시 시도하세요');
+          else setAiSettingsStatus('err', `연결 실패 (HTTP ${res.status})`);
+        } catch {
+          setAiSettingsStatus('err', '네트워크 오류로 연결할 수 없습니다');
+        }
+      });
+      aiEl.readNowBtn.addEventListener('click', () => callGeminiVisionOnCurrentFrame(true));
+
       // Init: populate UI and start live camera auto-scanner immediately
       el.timestampInput.value = getNowLocalInputValue();
+      syncAiBadge();
       renderRecords();
       startCamera();
     })();
