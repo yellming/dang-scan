@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -52,6 +51,24 @@
       100% { opacity: 0; }
     }
     .lock-flash { animation: lockFlash 0.45s ease-out forwards; }
+    .scan-fab-wrap {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+      z-index: 35;
+    }
+    .scan-fab {
+      box-shadow: 0 6px 18px rgba(26, 115, 232, 0.34), 0 2px 6px rgba(60, 64, 67, 0.18);
+    }
+    .toast-above-fab {
+      bottom: max(96px, calc(env(safe-area-inset-bottom, 0px) + 88px));
+    }
+    @keyframes fabSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .fab-spin { animation: fabSpin 0.8s linear infinite; }
     @media print {
       @page { size: A4; margin: 12mm; }
       html, body {
@@ -61,7 +78,7 @@
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
-      #appContainer, #toast, #aiSettingsModal, .no-print { display: none !important; }
+      #appContainer, #toast, #aiSettingsModal, #scanFabWrap, .no-print { display: none !important; }
       #reportModal {
         position: static !important;
         display: block !important;
@@ -83,7 +100,7 @@
   </style>
 </head>
 <body class="min-h-screen bg-[#f0f4f9] text-[#1f1f1f]">
-  <div id="appContainer" class="mx-auto max-w-md px-4 pt-4 pb-10">
+  <div id="appContainer" class="mx-auto max-w-md px-4 pt-4 pb-28">
     <!-- Top App Bar -->
     <header class="mb-3.5 flex items-center justify-between gap-2 px-0.5">
       <div class="flex min-w-0 items-center gap-2.5">
@@ -94,7 +111,7 @@
         </span>
         <div class="min-w-0">
           <h1 class="truncate text-[17px] font-bold tracking-tight text-[#1f1f1f] leading-tight">당스캔</h1>
-          <p class="truncate text-[11px] text-[#5f6368] leading-tight">AI 혈당계 자동 스캐너</p>
+          <p class="truncate text-[11px] text-[#5f6368] leading-tight">AI 혈당계 원탭 스캐너</p>
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1.5">
@@ -123,7 +140,7 @@
         <!-- Subtle Guidance Pill -->
         <div id="viewfinderHint" class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
           <span id="viewfinderHintText" class="rounded-full bg-black/60 px-3.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
-            혈당계 화면을 비추면 AI가 자동으로 읽습니다
+            혈당계 화면을 맞춘 뒤 하단 버튼을 눌러 스캔하세요
           </span>
         </div>
 
@@ -180,20 +197,15 @@
         </div>
       </div>
 
-      <!-- Compact AI Scan Control Strip -->
+      <!-- Compact AI Scan Status Strip -->
       <div class="flex items-center justify-between gap-2 border-t border-[#e0e3e7] bg-[#f8f9fa] px-3.5 py-2.5">
         <div class="min-w-0">
-          <p id="liveDetectText" class="truncate text-xs font-semibold text-[#1f1f1f]">AI 스캔 대기 중</p>
-          <p id="liveModelText" class="truncate text-[10px] text-[#5f6368] tabular-nums">모델: gemini-3.5-flash-lite · 약 2.8초 간격</p>
+          <p id="liveDetectText" class="truncate text-xs font-semibold text-[#1f1f1f]">스캔 준비 완료</p>
+          <p id="liveModelText" class="truncate text-[10px] text-[#5f6368] tabular-nums">모델: gemini-3.5-flash-lite · 버튼 탭 시 1회 판독</p>
         </div>
-        <div class="flex shrink-0 items-center gap-1.5">
-          <button id="scanNowBtn" type="button" class="rounded-full bg-[#1a73e8] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1557b0] disabled:opacity-50">
-            지금 인식
-          </button>
-          <button id="toggleAutoBtn" type="button" class="rounded-full border border-[#e0e3e7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3c4043] transition hover:bg-[#f1f3f4]">
-            일시정지
-          </button>
-        </div>
+        <span id="autoSaveBadge" class="hidden shrink-0 rounded-full bg-[#fef7e0] px-2.5 py-1 text-[10px] font-semibold text-[#b06000]">
+          자동 저장 ON
+        </span>
       </div>
     </section>
 
@@ -338,6 +350,14 @@
           <input id="aiCustomModelInput" type="text" placeholder="예: gemini-3.5-flash-lite" class="mt-1.5 hidden w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2 text-xs text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
         </div>
 
+        <label class="flex cursor-pointer items-start justify-between gap-3 rounded-2xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2.5">
+          <div class="min-w-0">
+            <span class="block text-xs font-semibold text-[#1f1f1f]">인식 즉시 자동 저장</span>
+            <span class="mt-0.5 block text-[10.5px] leading-snug text-[#5f6368]">켜 두면 확인 단계 없이 바로 저장됩니다. 저장 후 기기 화면과 대조해 주세요.</span>
+          </div>
+          <input id="aiAutoSaveToggle" type="checkbox" class="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#1a73e8]">
+        </label>
+
         <div class="rounded-2xl border border-[#d3e3fd] bg-[#e8f0fe]/60 px-3 py-2.5 text-[11px] leading-relaxed text-[#174ea6]">
           API 키는 GitHub이나 별도 서버로 전송되지 않고 이 기기 브라우저(<code>localStorage</code>)에만 저장됩니다. 공용 기기에서는 사용 후 삭제해 주세요.
         </div>
@@ -459,24 +479,41 @@
     </div>
   </div>
 
+  <!-- Bottom-Center Floating Action Button (FAB) -->
+  <div id="scanFabWrap" class="scan-fab-wrap no-print">
+    <button id="scanFabBtn" type="button" aria-label="혈당 스캔" title="혈당 스캔" class="scan-fab inline-flex min-h-[58px] items-center justify-center gap-2.5 rounded-full bg-[#1a73e8] px-7 py-3.5 text-[15px] font-bold tracking-tight text-white transition hover:bg-[#1557b0] active:scale-95 disabled:cursor-wait disabled:opacity-90">
+      <svg id="scanFabIcon" class="h-6 w-6 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 8V6a2 2 0 0 1 2-2h2"/>
+        <path d="M16 4h2a2 2 0 0 1 2 2v2"/>
+        <path d="M20 16v2a2 2 0 0 1-2 2h-2"/>
+        <path d="M8 20H6a2 2 0 0 1-2-2v-2"/>
+        <circle cx="12" cy="12" r="3"/>
+      </svg>
+      <svg id="scanFabSpinner" class="hidden h-5 w-5 shrink-0 fab-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.3" stroke-width="3"/>
+        <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <span id="scanFabLabel">혈당 스캔</span>
+    </button>
+  </div>
+
   <!-- Toast -->
-  <div id="toast" class="pointer-events-none fixed inset-x-0 bottom-5 z-50 mx-auto w-fit max-w-[90vw] translate-y-4 rounded-full bg-[#323232] px-4 py-2 text-xs font-medium text-white opacity-0 shadow-lg transition-all duration-200"></div>
+  <div id="toast" class="toast-above-fab pointer-events-none fixed inset-x-0 z-50 mx-auto w-fit max-w-[90vw] translate-y-4 rounded-full bg-[#323232] px-4 py-2 text-xs font-medium text-white opacity-0 shadow-lg transition-all duration-200"></div>
 
   <script>
     (() => {
       const STORAGE_KEY = 'dangscan_records_v1';
       const AI_KEY_STORAGE = 'dangscan_gemini_api_key';
       const AI_MODEL_STORAGE = 'dangscan_gemini_model';
+      const AI_AUTOSAVE_STORAGE = 'dangscan_auto_save_on_scan';
       const AI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
       const AI_PRESET_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.8-flash'];
       const AI_RETIRED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.5-flash-lite']);
-      const AUTO_SCAN_INTERVAL_MS = 2800;
 
       let stream = null;
-      let scanTimer = null;
       let isLocked = false;
       let isAiBusy = false;
-      let isAutoPaused = false;
+      let autoResumeTimer = null;
       let selectedUnit = 'mg/dL';
       let selectedTag = '공복';
       let reportRange = '7';
@@ -503,8 +540,11 @@
         startCameraBtn: document.getElementById('startCameraBtn'),
         liveDetectText: document.getElementById('liveDetectText'),
         liveModelText: document.getElementById('liveModelText'),
-        scanNowBtn: document.getElementById('scanNowBtn'),
-        toggleAutoBtn: document.getElementById('toggleAutoBtn'),
+        autoSaveBadge: document.getElementById('autoSaveBadge'),
+        scanFabBtn: document.getElementById('scanFabBtn'),
+        scanFabIcon: document.getElementById('scanFabIcon'),
+        scanFabSpinner: document.getElementById('scanFabSpinner'),
+        scanFabLabel: document.getElementById('scanFabLabel'),
         glucoseInput: document.getElementById('glucoseInput'),
         verifyHint: document.getElementById('verifyHint'),
         timestampInput: document.getElementById('timestampInput'),
@@ -547,6 +587,7 @@
         aiApiKeyInput: document.getElementById('aiApiKeyInput'),
         aiModelSelect: document.getElementById('aiModelSelect'),
         aiCustomModelInput: document.getElementById('aiCustomModelInput'),
+        aiAutoSaveToggle: document.getElementById('aiAutoSaveToggle'),
         aiSettingsStatus: document.getElementById('aiSettingsStatus'),
         saveAiSettingsBtn: document.getElementById('saveAiSettingsBtn'),
         testAiKeyBtn: document.getElementById('testAiKeyBtn'),
@@ -577,9 +618,10 @@
             model = AI_DEFAULT_MODEL;
             localStorage.setItem(AI_MODEL_STORAGE, model);
           }
-          return { apiKey, model };
+          const autoSave = localStorage.getItem(AI_AUTOSAVE_STORAGE) === 'true';
+          return { apiKey, model, autoSave };
         } catch {
-          return { apiKey: '', model: AI_DEFAULT_MODEL };
+          return { apiKey: '', model: AI_DEFAULT_MODEL, autoSave: false };
         }
       }
 
@@ -600,11 +642,28 @@
         el.scanStatusLabel.textContent = text;
       }
 
+      function syncFabUi() {
+        el.scanFabBtn.disabled = isAiBusy;
+        if (isAiBusy) {
+          el.scanFabIcon.classList.add('hidden');
+          el.scanFabSpinner.classList.remove('hidden');
+          el.scanFabLabel.textContent = 'AI 분석 중…';
+        } else if (isLocked) {
+          el.scanFabIcon.classList.remove('hidden');
+          el.scanFabSpinner.classList.add('hidden');
+          el.scanFabLabel.textContent = '다시 스캔';
+        } else {
+          el.scanFabIcon.classList.remove('hidden');
+          el.scanFabSpinner.classList.add('hidden');
+          el.scanFabLabel.textContent = '혈당 스캔';
+        }
+      }
+
       function syncScannerStateUi() {
-        const { apiKey, model } = getAiConfig();
-        el.liveModelText.textContent = `모델: ${model} · 약 2.8초 간격`;
-        el.scanNowBtn.disabled = !apiKey || !stream;
-        el.toggleAutoBtn.textContent = isAutoPaused ? '재개' : '일시정지';
+        const { apiKey, model, autoSave } = getAiConfig();
+        el.liveModelText.textContent = `모델: ${model} · 버튼 탭 시 1회 판독`;
+        el.autoSaveBadge.classList.toggle('hidden', !autoSave);
+        syncFabUi();
 
         if (!apiKey) {
           el.apiKeyBanner.classList.remove('hidden');
@@ -618,16 +677,17 @@
           setScanStatus('locked', '인식 완료');
         } else if (!stream) {
           setScanStatus('error', '카메라 필요');
-        } else if (isAutoPaused) {
+          el.liveDetectText.textContent = '카메라 연결 필요';
+        } else if (isAiBusy) {
           el.viewfinderHint.classList.remove('hidden');
-          el.viewfinderHintText.textContent = '자동 스캔 일시정지됨 · [지금 인식]으로 판독';
-          el.liveDetectText.textContent = '일시정지됨';
-          setScanStatus('paused', '일시정지');
+          el.viewfinderHintText.textContent = 'Gemini AI가 화면을 분석하고 있습니다…';
+          el.liveDetectText.textContent = 'AI 분석 중…';
+          setScanStatus('scanning', 'AI 분석 중');
         } else {
           el.viewfinderHint.classList.remove('hidden');
-          el.viewfinderHintText.textContent = '혈당계 화면을 비추면 AI가 자동으로 읽습니다';
-          el.liveDetectText.textContent = isAiBusy ? 'AI 판독 중…' : '실시간 AI 스캔 중…';
-          setScanStatus('scanning', 'AI 스캔 중');
+          el.viewfinderHintText.textContent = '혈당계 화면을 맞춘 뒤 하단 버튼을 눌러 스캔하세요';
+          el.liveDetectText.textContent = '스캔 준비 완료';
+          setScanStatus('paused', '준비 완료');
         }
       }
 
@@ -677,21 +737,58 @@
       }
 
       // ============================================================
-      // AI-ONLY LIVE GEMINI VISION SCANNER
+      // AI-ONLY ON-DEMAND GEMINI VISION SCANNER (BOTTOM FAB)
       // ============================================================
-      function lockRecognizedValue(valStr, unit, confidence) {
-        isLocked = true;
+      function triggerLockFeedback(badgeText) {
         if (navigator.vibrate) {
           try { navigator.vibrate(50); } catch {}
         }
-        if (stream) el.cameraVideo.pause();
         el.lockFlash.classList.remove('hidden', 'lock-flash');
         void el.lockFlash.offsetWidth;
         el.lockFlash.classList.add('lock-flash');
         el.lockedOverlay.classList.remove('hidden');
-        el.lockedBadgeText.textContent = `AI 인식 완료 · ${valStr} ${unit}`;
+        el.lockedBadgeText.textContent = badgeText;
         el.viewfinderHint.classList.add('hidden');
+      }
 
+      function persistRecord(rec) {
+        const records = loadRecords();
+        records.push(rec);
+        saveRecords(records);
+        el.glucoseInput.value = '';
+        el.memoInput.value = '';
+        el.verifyHint.classList.add('hidden');
+        el.timestampInput.value = getNowLocalInputValue();
+        renderRecords();
+      }
+
+      function lockRecognizedValue(valStr, unit, confidence) {
+        clearTimeout(autoResumeTimer);
+        const { autoSave } = getAiConfig();
+        isLocked = true;
+        if (stream) el.cameraVideo.pause();
+
+        if (autoSave) {
+          const rec = {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            value: valStr,
+            unit,
+            tag: selectedTag,
+            timestamp: el.timestampInput.value || getNowLocalInputValue(),
+            memo: el.memoInput.value.trim(),
+          };
+          persistRecord(rec);
+          triggerLockFeedback(`자동 저장 완료 · ${valStr} ${unit}`);
+          el.liveDetectText.textContent = `자동 저장됨: ${valStr} ${unit}`;
+          showToast(`${valStr} ${unit} 자동 저장됨 · 기기 화면과 대조해 주세요`);
+          syncScannerStateUi();
+          autoResumeTimer = setTimeout(() => {
+            resumeLiveScan();
+          }, 1100);
+          return;
+        }
+
+        triggerLockFeedback(`AI 인식 완료 · ${valStr} ${unit}`);
         setUnitUi(unit);
         el.glucoseInput.value = valStr;
         el.verifyHint.classList.remove('hidden');
@@ -699,14 +796,14 @@
         el.verifyHint.className = confidence === 'high'
           ? 'rounded-full bg-[#e6f4ea] px-2.5 py-0.5 text-[11px] font-semibold text-[#137333]'
           : 'rounded-full bg-[#fef7e0] px-2.5 py-0.5 text-[11px] font-semibold text-[#b06000]';
-        el.liveDetectText.textContent = `고정됨: ${valStr} ${unit}`;
+        el.liveDetectText.textContent = `인식됨: ${valStr} ${unit}`;
         syncScannerStateUi();
-        el.glucoseInput.focus();
+        el.glucoseInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
 
       function resumeLiveScan() {
+        clearTimeout(autoResumeTimer);
         isLocked = false;
-        isAutoPaused = false;
         el.lockedOverlay.classList.add('hidden');
         if (stream) {
           el.cameraVideo.play().catch(() => {});
@@ -716,30 +813,37 @@
         }
       }
 
-      async function scanFrameWithGemini(manual = false) {
+      async function handleScanFabClick() {
+        if (isAiBusy) return;
         const { apiKey, model } = getAiConfig();
         if (!apiKey) {
-          if (manual) openAiSettings();
+          openAiSettings('AI 스캔을 사용하려면 먼저 Gemini API 키를 입력해 주세요');
           return;
         }
-        if (isLocked || isAiBusy || !stream) return;
-        if (!manual && isAutoPaused) return;
+        if (isLocked) {
+          resumeLiveScan();
+          return;
+        }
+        if (!stream) {
+          startCamera();
+          return;
+        }
         const vw = el.cameraVideo.videoWidth;
         const vh = el.cameraVideo.videoHeight;
         if (!vw || !vh) {
-          if (manual) showToast('카메라 화면을 불러온 뒤 다시 눌러주세요');
+          showToast('카메라 화면을 불러온 뒤 다시 눌러주세요');
           return;
         }
 
         isAiBusy = true;
-        el.liveDetectText.textContent = 'AI 판독 중…';
+        syncScannerStateUi();
         try {
           const cap = document.createElement('canvas');
-          const sc = Math.min(1.0, 720 / Math.max(vw, vh));
+          const sc = Math.min(1.0, 640 / Math.max(vw, vh));
           cap.width = Math.round(vw * sc);
           cap.height = Math.round(vh * sc);
           cap.getContext('2d').drawImage(el.cameraVideo, 0, 0, cap.width, cap.height);
-          const base64Data = cap.toDataURL('image/jpeg', 0.78).split(',')[1];
+          const base64Data = cap.toDataURL('image/jpeg', 0.75).split(',')[1];
 
           const prompt = [
             'You are reading a digital blood glucose meter LCD screen from a camera photo.',
@@ -761,7 +865,7 @@
                   { inline_data: { mime_type: 'image/jpeg', data: base64Data } },
                 ],
               }],
-              generationConfig: { temperature: 0, maxOutputTokens: 80, responseMimeType: 'application/json' },
+              generationConfig: { temperature: 0, maxOutputTokens: 64, responseMimeType: 'application/json' },
             }),
           });
 
@@ -769,17 +873,15 @@
             if (res.status === 404) {
               el.liveDetectText.textContent = `모델 오류(404): ${model}`;
               showToast(`모델(${model})을 찾을 수 없습니다(404). AI 설정에서 확인하세요`);
-              isAutoPaused = true;
             } else if (res.status === 400 || res.status === 403) {
               el.liveDetectText.textContent = 'API 키 인증 오류';
               showToast('Gemini API 키가 올바르지 않거나 권한이 없습니다');
-              isAutoPaused = true;
             } else if (res.status === 429) {
               el.liveDetectText.textContent = '호출 한도 초과(429)';
               showToast('AI 호출 한도를 초과했습니다. 잠시 후 다시 시도하세요');
             } else {
               el.liveDetectText.textContent = `AI 오류 (${res.status})`;
-              if (manual) showToast(`AI 요청 실패 (HTTP ${res.status})`);
+              showToast(`AI 요청 실패 (HTTP ${res.status})`);
             }
             return;
           }
@@ -788,8 +890,8 @@
           const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
           const jsonMatch = rawText.match(/\{[\s\S]*\}/);
           if (!jsonMatch) {
-            el.liveDetectText.textContent = '혈당계 화면 탐색 중…';
-            if (manual) showToast('화면에서 혈당 수치를 찾지 못했습니다');
+            el.liveDetectText.textContent = '인식 실패 · 다시 시도';
+            showToast('화면에서 혈당 수치를 찾지 못했습니다');
             return;
           }
           const parsed = JSON.parse(jsonMatch[0]);
@@ -803,21 +905,21 @@
             const valStr = unit === 'mmol/L' ? val.toFixed(1) : String(Math.round(val));
             lockRecognizedValue(valStr, unit, parsed?.confidence === 'high' ? 'high' : 'low');
           } else {
-            el.liveDetectText.textContent = '혈당계 화면을 비춰 주세요…';
-            if (manual) showToast('혈당계 숫자가 뚜렷하게 보이도록 비춘 뒤 다시 눌러주세요');
+            el.liveDetectText.textContent = '숫자 미감지 · 다시 시도';
+            showToast('혈당계 숫자가 뚜렷하게 보이도록 비춘 뒤 다시 눌러주세요');
           }
         } catch (err) {
           console.warn('Gemini scan error:', err);
           el.liveDetectText.textContent = '네트워크 오류';
-          if (manual) showToast('네트워크 오류로 AI 판독에 실패했습니다');
+          showToast('네트워크 오류로 AI 판독에 실패했습니다');
         } finally {
           isAiBusy = false;
           if (!isLocked) syncScannerStateUi();
+          else syncFabUi();
         }
       }
 
       async function startCamera() {
-        if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
         el.cameraFallback.classList.add('hidden');
         setScanStatus('scanning', '카메라 연결 중');
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -838,13 +940,12 @@
           isLocked = false;
           el.lockedOverlay.classList.add('hidden');
           syncScannerStateUi();
-          scanTimer = setInterval(() => scanFrameWithGemini(false), AUTO_SCAN_INTERVAL_MS);
         } catch (err) {
           console.warn('Camera open failed:', err);
           stream = null;
           el.cameraFallback.classList.remove('hidden');
           el.cameraFallbackTitle.textContent = '카메라 권한을 허용해 주세요';
-          el.cameraFallbackDesc.innerHTML = '자동 AI 인식을 위해 HTTPS 환경에서<br>카메라 접근 권한을 허용한 뒤 다시 눌러주세요.';
+          el.cameraFallbackDesc.innerHTML = 'AI 스캔을 위해 HTTPS 환경에서<br>카메라 접근 권한을 허용한 뒤 다시 눌러주세요.';
           syncScannerStateUi();
         }
       }
@@ -870,9 +971,10 @@
           : normalizeModelId(el.aiModelSelect.value);
       }
 
-      function openAiSettings() {
-        const { apiKey, model } = getAiConfig();
+      function openAiSettings(promptMsg) {
+        const { apiKey, model, autoSave } = getAiConfig();
         el.aiApiKeyInput.value = apiKey;
+        el.aiAutoSaveToggle.checked = autoSave;
         if (AI_PRESET_MODELS.includes(model)) {
           el.aiModelSelect.value = model;
           el.aiCustomModelInput.classList.add('hidden');
@@ -881,12 +983,16 @@
           el.aiCustomModelInput.value = model;
           el.aiCustomModelInput.classList.remove('hidden');
         }
-        el.aiSettingsStatus.classList.add('hidden');
+        if (typeof promptMsg === 'string' && promptMsg) {
+          setAiSettingsStatus('info', promptMsg);
+        } else {
+          el.aiSettingsStatus.classList.add('hidden');
+        }
         el.aiSettingsModal.classList.remove('hidden');
       }
 
-      el.openAiSettingsBtn.addEventListener('click', openAiSettings);
-      el.bannerOpenAiBtn.addEventListener('click', openAiSettings);
+      el.openAiSettingsBtn.addEventListener('click', () => openAiSettings());
+      el.bannerOpenAiBtn.addEventListener('click', () => openAiSettings());
       el.closeAiSettingsBtn.addEventListener('click', () => el.aiSettingsModal.classList.add('hidden'));
       el.aiSettingsModal.addEventListener('click', e => { if (e.target === el.aiSettingsModal) el.aiSettingsModal.classList.add('hidden'); });
       el.aiModelSelect.addEventListener('change', () => {
@@ -899,7 +1005,7 @@
           if (key) localStorage.setItem(AI_KEY_STORAGE, key);
           else localStorage.removeItem(AI_KEY_STORAGE);
           localStorage.setItem(AI_MODEL_STORAGE, model);
-          isAutoPaused = false;
+          localStorage.setItem(AI_AUTOSAVE_STORAGE, el.aiAutoSaveToggle.checked ? 'true' : 'false');
           syncScannerStateUi();
           setAiSettingsStatus('ok', key ? `저장됨 (${model})` : 'API 키가 비어 있습니다');
           showToast(key ? 'AI 설정이 저장되었습니다' : 'API 키를 비웠습니다');
@@ -1154,11 +1260,7 @@
 
       // Event Listeners
       el.startCameraBtn.addEventListener('click', startCamera);
-      el.scanNowBtn.addEventListener('click', () => scanFrameWithGemini(true));
-      el.toggleAutoBtn.addEventListener('click', () => {
-        isAutoPaused = !isAutoPaused;
-        syncScannerStateUi();
-      });
+      el.scanFabBtn.addEventListener('click', handleScanFabClick);
       el.rescanBtn.addEventListener('click', resumeLiveScan);
       el.setNowBtn.addEventListener('click', () => { el.timestampInput.value = getNowLocalInputValue(); });
       el.exportCsvBtn.addEventListener('click', exportCsv);
@@ -1203,14 +1305,7 @@
           timestamp: el.timestampInput.value || getNowLocalInputValue(),
           memo: el.memoInput.value.trim(),
         };
-        const records = loadRecords();
-        records.push(rec);
-        saveRecords(records);
-        el.glucoseInput.value = '';
-        el.memoInput.value = '';
-        el.verifyHint.classList.add('hidden');
-        el.timestampInput.value = getNowLocalInputValue();
-        renderRecords();
+        persistRecord(rec);
         showToast(`${rec.value} ${rec.unit} 저장 완료`);
         resumeLiveScan();
       });
