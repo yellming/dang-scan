@@ -1,0 +1,1353 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f0f4f9">
+  <meta name="description" content="카메라를 비추면 Gemini Vision AI가 혈당계 화면의 수치를 자동으로 읽어 확인 후 기록하는 개인 혈당 기록 웹 앱입니다.">
+  <title>당스캔 — AI 혈당계 자동 스캐너</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --m3-canvas: #f0f4f9;
+      --m3-surface: #ffffff;
+      --m3-outline: #e0e3e7;
+      --m3-primary: #1a73e8;
+      --m3-primary-hover: #1557b0;
+      --m3-on-surface: #1f1f1f;
+      --m3-on-surface-variant: #5f6368;
+    }
+    html, body {
+      font-family: 'Noto Sans KR', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--m3-canvas);
+      color: var(--m3-on-surface);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .m3-card {
+      background: var(--m3-surface);
+      border: 1px solid var(--m3-outline);
+      border-radius: 24px;
+      box-shadow: 0 1px 2px rgba(60, 64, 67, 0.06), 0 4px 12px rgba(60, 64, 67, 0.04);
+    }
+    .m3-hero-card {
+      background: linear-gradient(145deg, #ffffff 0%, #f5f9ff 100%);
+      border: 1px solid #d3e3fd;
+      border-radius: 24px;
+      box-shadow: 0 2px 6px rgba(26, 115, 232, 0.08), 0 8px 20px rgba(60, 64, 67, 0.04);
+    }
+    @keyframes scanPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    .scan-pulse { animation: scanPulse 1.4s ease-in-out infinite; }
+    @keyframes lockFlash {
+      0% { opacity: 0.7; }
+      100% { opacity: 0; }
+    }
+    .lock-flash { animation: lockFlash 0.45s ease-out forwards; }
+    .scan-fab-wrap {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+      z-index: 35;
+    }
+    .scan-fab {
+      box-shadow: 0 6px 18px rgba(26, 115, 232, 0.34), 0 2px 6px rgba(60, 64, 67, 0.18);
+    }
+    .toast-above-fab {
+      bottom: max(96px, calc(env(safe-area-inset-bottom, 0px) + 88px));
+    }
+    @keyframes fabSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .fab-spin { animation: fabSpin 0.8s linear infinite; }
+    @media print {
+      @page { size: A4; margin: 12mm; }
+      html, body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      #appContainer, #toast, #aiSettingsModal, #scanFabWrap, .no-print { display: none !important; }
+      #reportModal {
+        position: static !important;
+        display: block !important;
+        background: #ffffff !important;
+        padding: 0 !important;
+        overflow: visible !important;
+      }
+      #reportDialog {
+        max-width: none !important;
+        width: 100% !important;
+        margin: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+      }
+      #printSheet { padding: 0 !important; }
+      .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#f0f4f9] text-[#1f1f1f]">
+  <div id="appContainer" class="mx-auto max-w-md px-4 pt-4 pb-28">
+    <!-- Top App Bar -->
+    <header class="mb-3.5 flex items-center justify-between gap-2 px-0.5">
+      <div class="flex min-w-0 items-center gap-2.5">
+        <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1a73e8] text-white shadow-sm">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+          </svg>
+        </span>
+        <div class="min-w-0">
+          <h1 class="truncate text-[17px] font-bold tracking-tight text-[#1f1f1f] leading-tight">당스캔</h1>
+          <p class="truncate text-[11px] text-[#5f6368] leading-tight">AI 혈당계 원탭 스캐너</p>
+        </div>
+      </div>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <button id="openAiSettingsBtn" type="button" class="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[#e0e3e7] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3c4043] shadow-xs transition hover:bg-[#f8f9fa]" title="Gemini AI 설정">
+          <svg class="h-3.5 w-3.5 text-[#1a73e8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>AI 설정</span>
+        </button>
+        <div id="scanStatusPill" class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#e8f0fe] px-2.5 py-1.5 text-[11px] font-semibold text-[#174ea6]">
+          <span id="scanStatusDot" class="h-1.5 w-1.5 rounded-full bg-[#1a73e8]"></span>
+          <span id="scanStatusLabel">준비 중</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- AI-Only Live Camera Scanner Card (NO shutter / NO file upload buttons) -->
+    <section class="m3-card mb-4 overflow-hidden">
+      <div id="viewport" class="relative h-64 w-full overflow-hidden bg-[#1f1f1f] select-none">
+        <video id="cameraVideo" class="h-full w-full object-cover" autoplay playsinline muted></video>
+
+        <!-- Green Flash on Lock -->
+        <div id="lockFlash" class="pointer-events-none hidden absolute inset-0 bg-[#34a853]"></div>
+
+        <!-- Subtle Guidance Pill -->
+        <div id="viewfinderHint" class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
+          <span id="viewfinderHintText" class="rounded-full bg-black/60 px-3.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
+            혈당계 화면을 맞춘 뒤 하단 버튼을 눌러 스캔하세요
+          </span>
+        </div>
+
+        <!-- Locked Confirmation Badge Overlay -->
+        <div id="lockedOverlay" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-[#137333]/25 backdrop-blur-[1px]">
+          <div class="flex h-14 w-14 items-center justify-center rounded-full bg-[#34a853] text-white shadow-lg">
+            <svg class="h-8 w-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </div>
+          <p id="lockedBadgeText" class="mt-2 rounded-full bg-[#137333] px-3.5 py-1 text-xs font-bold text-white shadow">AI 인식 완료</p>
+        </div>
+
+        <!-- Missing API Key Banner -->
+        <div id="apiKeyBanner" class="hidden absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#1f1f1f]/90 px-6 text-center backdrop-blur-sm">
+          <div class="flex h-12 w-12 items-center justify-center rounded-full bg-[#e8f0fe]/15 text-[#8ab4f8]">
+            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+            </svg>
+          </div>
+          <div>
+            <p class="text-sm font-semibold text-white">Gemini API 키가 필요합니다</p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-300">
+              AI 자동 인식을 위해 본인의 API 키를<br>이 기기 브라우저(<code>localStorage</code>)에 등록해 주세요.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <button id="bannerOpenAiBtn" type="button" class="inline-flex min-h-[40px] items-center rounded-full bg-[#1a73e8] px-4 py-2 text-xs font-semibold text-white shadow transition hover:bg-[#1557b0]">
+              AI 설정 열기
+            </button>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[40px] items-center rounded-full border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20">
+              키 발급받기 ↗
+            </a>
+          </div>
+        </div>
+
+        <!-- Camera Blocked / Unavailable Overlay -->
+        <div id="cameraFallback" class="hidden absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#1f1f1f] px-6 text-center">
+          <div class="flex h-12 w-12 items-center justify-center rounded-full bg-[#e8f0fe]/15 text-[#8ab4f8]">
+            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+          </div>
+          <div>
+            <p id="cameraFallbackTitle" class="text-sm font-semibold text-white">카메라 권한이 필요합니다</p>
+            <p id="cameraFallbackDesc" class="mt-1 text-xs leading-relaxed text-slate-300">
+              HTTPS 환경에서 카메라 접근 권한을 허용한 뒤<br>아래 버튼을 눌러 스캔을 시작하세요.
+            </p>
+          </div>
+          <button id="startCameraBtn" type="button" class="inline-flex min-h-[40px] items-center rounded-full bg-[#1a73e8] px-5 py-2 text-sm font-semibold text-white shadow transition hover:bg-[#1557b0]">
+            카메라 시작
+          </button>
+        </div>
+      </div>
+
+      <!-- Compact AI Scan Status Strip -->
+      <div class="flex items-center justify-between gap-2 border-t border-[#e0e3e7] bg-[#f8f9fa] px-3.5 py-2.5">
+        <div class="min-w-0">
+          <p id="liveDetectText" class="truncate text-xs font-semibold text-[#1f1f1f]">스캔 준비 완료</p>
+          <p id="liveModelText" class="truncate text-[10px] text-[#5f6368] tabular-nums">모델: gemini-3.5-flash-lite · 버튼 탭 시 1회 판독</p>
+        </div>
+        <span id="autoSaveBadge" class="hidden shrink-0 rounded-full bg-[#fef7e0] px-2.5 py-1 text-[10px] font-semibold text-[#b06000]">
+          자동 저장 ON
+        </span>
+      </div>
+    </section>
+
+    <!-- Instant Confirmation & Manual Entry Card (Never Auto-Saves) -->
+    <section id="confirmCard" class="m3-card mb-4 p-4">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <label for="glucoseInput" class="text-xs font-bold tracking-wide text-[#5f6368]">인식값 확인 및 직접 입력</label>
+        <span id="verifyHint" class="hidden rounded-full bg-[#e8f0fe] px-2.5 py-0.5 text-[11px] font-semibold text-[#174ea6]">
+          기기 화면과 대조 후 저장
+        </span>
+      </div>
+
+      <div class="mb-3 flex items-stretch gap-2">
+        <input
+          id="glucoseInput"
+          type="text"
+          inputmode="decimal"
+          placeholder="0"
+          autocomplete="off"
+          class="tabular-nums min-w-0 flex-1 rounded-2xl border border-[#e0e3e7] bg-[#f8f9fa] px-4 py-3 text-4xl font-bold text-[#1f1f1f] placeholder:text-[#bdc1c6] focus:border-[#1a73e8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/15"
+        >
+        <div class="flex w-24 shrink-0 flex-col gap-1.5">
+          <button type="button" data-unit="mg/dL" class="unit-btn flex-1 rounded-full bg-[#1a73e8] text-xs font-semibold text-white transition">mg/dL</button>
+          <button type="button" data-unit="mmol/L" class="unit-btn flex-1 rounded-full border border-[#e0e3e7] bg-white text-xs font-semibold text-[#5f6368] transition hover:bg-[#f8f9fa]">mmol/L</button>
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <div id="tagGroup" class="flex flex-wrap gap-1.5">
+          <button type="button" data-tag="공복" class="tag-btn min-h-[34px] rounded-full bg-[#d3e3fd] px-3.5 py-1 text-xs font-semibold text-[#041e49] transition">공복</button>
+          <button type="button" data-tag="식전" class="tag-btn min-h-[34px] rounded-full border border-[#e0e3e7] bg-white px-3.5 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[#f8f9fa]">식전</button>
+          <button type="button" data-tag="식후 2시간" class="tag-btn min-h-[34px] rounded-full border border-[#e0e3e7] bg-white px-3.5 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[#f8f9fa]">식후 2시간</button>
+          <button type="button" data-tag="취침 전" class="tag-btn min-h-[34px] rounded-full border border-[#e0e3e7] bg-white px-3.5 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[#f8f9fa]">취침 전</button>
+          <button type="button" data-tag="기타" class="tag-btn min-h-[34px] rounded-full border border-[#e0e3e7] bg-white px-3.5 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[#f8f9fa]">기타</button>
+        </div>
+      </div>
+
+      <div class="mb-3.5 space-y-2">
+        <div class="flex items-center gap-2">
+          <input id="timestampInput" type="datetime-local" class="min-w-0 flex-1 rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2 text-xs font-medium text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
+          <button id="setNowBtn" type="button" class="shrink-0 rounded-full bg-[#e8f0fe] px-3.5 py-2 text-xs font-semibold text-[#174ea6] hover:bg-[#d3e3fd]">현재</button>
+        </div>
+        <input id="memoInput" type="text" maxlength="100" placeholder="메모 (선택, 예: 현미밥 반 공기)" class="w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2.5 text-sm text-[#1f1f1f] placeholder:text-[#80868b] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
+      </div>
+
+      <div class="flex gap-2">
+        <button id="saveBtn" type="button" class="min-h-[46px] flex-1 rounded-full bg-[#1a73e8] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1557b0] active:scale-[0.99]">
+          이 값 저장
+        </button>
+        <button id="rescanBtn" type="button" class="min-h-[46px] rounded-full border border-[#e0e3e7] bg-white px-4 py-2.5 text-sm font-semibold text-[#3c4043] transition hover:bg-[#f8f9fa]">
+          다시 스캔
+        </button>
+      </div>
+    </section>
+
+    <!-- Hero Summary Card -->
+    <section class="m3-hero-card mb-4 p-4">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <p class="text-[11px] font-semibold text-[#5f6368]">최근 저장 혈당</p>
+          <div class="mt-0.5 flex items-baseline gap-1.5">
+            <span id="heroValue" class="tabular-nums text-[32px] font-bold tracking-tight text-[#1f1f1f] leading-none">-</span>
+            <span id="heroUnit" class="text-xs font-medium text-[#5f6368]">mg/dL</span>
+          </div>
+          <p id="heroMeta" class="mt-1 text-[11px] text-[#5f6368] tabular-nums">저장된 기록이 없습니다</p>
+        </div>
+        <span id="heroStatusPill" class="shrink-0 rounded-full bg-[#e8f0fe] px-3 py-1 text-xs font-semibold text-[#174ea6]">대기 중</span>
+      </div>
+      <div class="mt-3 grid grid-cols-3 gap-2">
+        <div class="rounded-2xl border border-[#e0e3e7]/80 bg-white/85 px-3 py-1.5">
+          <div class="text-[10px] font-medium text-[#5f6368]">오늘 평균</div>
+          <div id="heroTodayAvg" class="mt-0.5 text-sm font-bold tabular-nums text-[#1f1f1f]">-</div>
+        </div>
+        <div class="rounded-2xl border border-[#e0e3e7]/80 bg-white/85 px-3 py-1.5">
+          <div class="text-[10px] font-medium text-[#5f6368]">최근 TIR</div>
+          <div id="heroTir" class="mt-0.5 text-sm font-bold tabular-nums text-[#1f1f1f]">-</div>
+        </div>
+        <div class="rounded-2xl border border-[#e0e3e7]/80 bg-white/85 px-3 py-1.5">
+          <div class="text-[10px] font-medium text-[#5f6368]">총 기록</div>
+          <div id="heroTotalCount" class="mt-0.5 text-sm font-bold tabular-nums text-[#1f1f1f]">0건</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Records List -->
+    <section class="m3-card p-4">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <h2 class="text-sm font-bold text-[#1f1f1f]">최근 기록</h2>
+        <div class="flex items-center gap-1.5">
+          <button id="openReportBtn" type="button" class="rounded-full bg-[#e8f0fe] px-3 py-1.5 text-xs font-semibold text-[#174ea6] transition hover:bg-[#d3e3fd]">
+            한 장 리포트
+          </button>
+          <button id="exportCsvBtn" type="button" class="rounded-full border border-[#e0e3e7] bg-white px-3 py-1.5 text-xs font-semibold text-[#3c4043] transition hover:bg-[#f8f9fa]">
+            CSV
+          </button>
+        </div>
+      </div>
+      <div id="recordsList" class="space-y-2"></div>
+      <p id="emptyRecords" class="py-6 text-center text-xs text-[#80868b]">아직 저장된 혈당 기록이 없습니다.</p>
+    </section>
+
+    <p class="mt-4 px-2 text-center text-[11px] leading-relaxed text-[#5f6368]">
+      본 앱은 의료기기가 아닌 개인 기록용 도구입니다. AI 인식값은 오인식될 수 있으므로 저장 전 반드시 혈당계 실제 수치와 대조해 주세요. 모든 혈당 기록과 API 키는 이 기기 브라우저(<code>localStorage</code>)에만 저장됩니다.
+    </p>
+  </div>
+
+  <!-- AI Settings Modal (BYO Gemini API Key stored ONLY in localStorage) -->
+  <div id="aiSettingsModal" class="no-print hidden fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div class="w-full max-w-sm rounded-3xl border border-[#e0e3e7] bg-white p-5 shadow-xl">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#e8f0fe] text-[#1a73e8]">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+            </svg>
+          </span>
+          <div>
+            <h2 class="text-sm font-bold text-[#1f1f1f]">Gemini AI 설정</h2>
+            <p class="text-[11px] text-[#5f6368]">BYO API 키 · 이 기기 전용</p>
+          </div>
+        </div>
+        <button id="closeAiSettingsBtn" type="button" class="rounded-full px-2.5 py-1 text-xs font-semibold text-[#5f6368] hover:bg-[#f1f3f4]">닫기</button>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <div class="mb-1 flex items-center justify-between">
+            <label for="aiApiKeyInput" class="text-xs font-semibold text-[#3c4043]">Gemini API 키</label>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-[11px] font-semibold text-[#1a73e8] hover:underline">키 발급받기 ↗</a>
+          </div>
+          <input id="aiApiKeyInput" type="password" autocomplete="off" placeholder="AIza..." class="w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2.5 text-sm text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/15">
+        </div>
+
+        <div>
+          <label for="aiModelSelect" class="mb-1 block text-xs font-semibold text-[#3c4043]">모델 선택</label>
+          <select id="aiModelSelect" class="w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2 text-xs font-medium text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (권장 · 빠름/저렴)</option>
+            <option value="gemini-helium">gemini-helium (범용 기본)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash (고성능 Flash)</option>
+            <option value="custom">직접 입력…</option>
+          </select>
+          <input id="aiCustomModelInput" type="text" placeholder="예: gemini-3.5-flash-lite" class="mt-1.5 hidden w-full rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2 text-xs text-[#1f1f1f] focus:border-[#1a73e8] focus:bg-white focus:outline-none">
+        </div>
+
+        <label class="flex cursor-pointer items-start justify-between gap-3 rounded-2xl border border-[#e0e3e7] bg-[#f8f9fa] px-3 py-2.5">
+          <div class="min-w-0">
+            <span class="block text-xs font-semibold text-[#1f1f1f]">인식 즉시 자동 저장</span>
+            <span class="mt-0.5 block text-[10.5px] leading-snug text-[#5f6368]">켜 두면 확인 단계 없이 바로 저장됩니다. 저장 후 기기 화면과 대조해 주세요.</span>
+          </div>
+          <input id="aiAutoSaveToggle" type="checkbox" class="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#1a73e8]">
+        </label>
+
+        <div class="rounded-2xl border border-[#d3e3fd] bg-[#e8f0fe]/60 px-3 py-2.5 text-[11px] leading-relaxed text-[#174ea6]">
+          API 키는 GitHub이나 별도 서버로 전송되지 않고 이 기기 브라우저(<code>localStorage</code>)에만 저장됩니다. 공용 기기에서는 사용 후 삭제해 주세요.
+        </div>
+
+        <p id="aiSettingsStatus" class="hidden rounded-xl px-3 py-2 text-[11px] font-medium"></p>
+
+        <div class="flex gap-2 pt-1">
+          <button id="saveAiSettingsBtn" type="button" class="flex-1 rounded-full bg-[#1a73e8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1557b0]">저장</button>
+          <button id="testAiKeyBtn" type="button" class="rounded-full border border-[#e0e3e7] bg-white px-3.5 py-2 text-xs font-semibold text-[#3c4043] hover:bg-[#f8f9fa]">테스트</button>
+          <button id="clearAiKeyBtn" type="button" class="rounded-full border border-[#f6aea9] bg-[#fce8e6] px-3.5 py-2 text-xs font-semibold text-[#c5221f] hover:bg-[#fad2cf]">키 삭제</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- One-Page A4 Blood Sugar Summary Report Modal -->
+  <div id="reportModal" class="hidden fixed inset-0 z-40 overflow-y-auto bg-black/50 p-3 sm:p-6">
+    <div id="reportDialog" class="mx-auto max-w-[794px] rounded-3xl border border-[#e0e3e7] bg-white shadow-xl">
+      <!-- Non-print Controls -->
+      <div class="no-print flex flex-wrap items-center justify-between gap-2 border-b border-[#e0e3e7] bg-[#f8f9fa] px-4 py-3 rounded-t-3xl">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" data-range="7" class="range-btn rounded-full bg-[#1a73e8] px-3 py-1.5 text-xs font-semibold text-white">7일</button>
+          <button type="button" data-range="14" class="range-btn rounded-full border border-[#e0e3e7] bg-white px-3 py-1.5 text-xs font-semibold text-[#5f6368] hover:bg-[#f1f3f4]">14일</button>
+          <button type="button" data-range="30" class="range-btn rounded-full border border-[#e0e3e7] bg-white px-3 py-1.5 text-xs font-semibold text-[#5f6368] hover:bg-[#f1f3f4]">30일</button>
+          <button type="button" data-range="all" class="range-btn rounded-full border border-[#e0e3e7] bg-white px-3 py-1.5 text-xs font-semibold text-[#5f6368] hover:bg-[#f1f3f4]">전체</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="printReportBtn" type="button" class="rounded-full bg-[#1a73e8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1557b0]">A4 인쇄 / PDF</button>
+          <button id="closeReportBtn" type="button" class="rounded-full border border-[#e0e3e7] bg-white px-3 py-1.5 text-xs font-semibold text-[#3c4043] hover:bg-[#f1f3f4]">닫기</button>
+        </div>
+      </div>
+
+      <div class="no-print flex flex-wrap items-center gap-2 border-b border-[#e0e3e7] bg-white px-4 py-2.5 text-xs">
+        <label class="flex items-center gap-1.5 text-[#5f6368]">이름/메모
+          <input id="reportNameInput" type="text" placeholder="선택 입력" class="w-28 rounded-lg border border-[#e0e3e7] px-2 py-1 text-xs text-[#1f1f1f]">
+        </label>
+        <label class="flex items-center gap-1 text-[#5f6368]">목표 범위(mg/dL)
+          <input id="tirLowInput" type="number" value="70" class="w-14 rounded-lg border border-[#e0e3e7] px-1.5 py-1 text-xs text-[#1f1f1f]">
+          ~
+          <input id="tirHighInput" type="number" value="180" class="w-14 rounded-lg border border-[#e0e3e7] px-1.5 py-1 text-xs text-[#1f1f1f]">
+        </label>
+      </div>
+
+      <!-- Printable A4 Sheet -->
+      <div id="printSheet" class="p-6 text-[#1f1f1f]">
+        <div class="mb-4 flex items-end justify-between border-b-2 border-[#1a73e8] pb-2.5">
+          <div>
+            <h2 class="text-lg font-bold tracking-tight text-[#1f1f1f]">당스캔 — 혈당 요약 리포트</h2>
+            <p id="reportSubMeta" class="mt-0.5 text-[11px] text-[#5f6368]">-</p>
+          </div>
+          <p id="reportGenDate" class="text-right text-[11px] text-[#5f6368] tabular-nums">-</p>
+        </div>
+
+        <!-- KPI Row -->
+        <div class="print-avoid-break mb-4 grid grid-cols-5 gap-2">
+          <div class="rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] p-2.5">
+            <div class="text-[10px] font-semibold text-[#5f6368]">측정 횟수</div>
+            <div id="kpiCount" class="mt-1 text-lg font-bold tabular-nums text-[#1f1f1f]">0회</div>
+          </div>
+          <div class="rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] p-2.5">
+            <div class="text-[10px] font-semibold text-[#5f6368]">평균 혈당</div>
+            <div id="kpiAvg" class="mt-1 text-lg font-bold tabular-nums text-[#1f1f1f]">-</div>
+          </div>
+          <div class="rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] p-2.5">
+            <div class="text-[10px] font-semibold text-[#5f6368]">최저 / 최고</div>
+            <div id="kpiMinMax" class="mt-1 text-sm font-bold tabular-nums text-[#1f1f1f]">-</div>
+          </div>
+          <div class="rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] p-2.5">
+            <div class="text-[10px] font-semibold text-[#5f6368]">목표 범위(TIR)</div>
+            <div id="kpiTir" class="mt-1 text-lg font-bold tabular-nums text-[#137333]">-</div>
+            <div id="kpiTirRange" class="text-[9px] text-[#5f6368]">70~180</div>
+          </div>
+          <div class="rounded-xl border border-[#e0e3e7] bg-[#f8f9fa] p-2.5">
+            <div class="text-[10px] font-semibold text-[#5f6368]">추정 HbA1c*</div>
+            <div id="kpiEhb" class="mt-1 text-lg font-bold tabular-nums text-[#1a73e8]">-</div>
+            <div class="text-[9px] text-[#80868b]">단순 참고치</div>
+          </div>
+        </div>
+
+        <!-- Tag Averages -->
+        <div class="print-avoid-break mb-4">
+          <h3 class="mb-1.5 text-xs font-bold text-[#3c4043]">측정 시점별 평균 (mg/dL)</h3>
+          <div id="reportTagGrid" class="grid grid-cols-5 gap-1.5 text-center"></div>
+        </div>
+
+        <!-- SVG Trend Chart -->
+        <div class="print-avoid-break mb-4 rounded-xl border border-[#e0e3e7] p-3">
+          <div class="mb-1 flex items-center justify-between">
+            <h3 class="text-xs font-bold text-[#3c4043]">혈당 추이 (mg/dL)</h3>
+            <span id="reportChartLegend" class="text-[10px] text-[#5f6368]">목표 범위 음영 표시</span>
+          </div>
+          <div id="reportChartWrap" class="w-full"></div>
+        </div>
+
+        <!-- Compact Table (max 14 rows) -->
+        <div class="print-avoid-break">
+          <div class="mb-1 flex items-center justify-between">
+            <h3 class="text-xs font-bold text-[#3c4043]">최근 측정 기록</h3>
+            <span id="reportTableNote" class="text-[10px] text-[#5f6368]"></span>
+          </div>
+          <table class="w-full border-collapse text-[11px]">
+            <thead>
+              <tr class="border-b border-[#dadce0] bg-[#f8f9fa] text-left text-[#5f6368]">
+                <th class="px-2 py-1.5 font-semibold">일시</th>
+                <th class="px-2 py-1.5 font-semibold">시점</th>
+                <th class="px-2 py-1.5 font-semibold text-right">수치</th>
+                <th class="px-2 py-1.5 font-semibold">상태</th>
+                <th class="px-2 py-1.5 font-semibold">메모</th>
+              </tr>
+            </thead>
+            <tbody id="reportTableBody"></tbody>
+          </table>
+        </div>
+
+        <p class="mt-4 border-t border-[#e0e3e7] pt-2 text-[9.5px] leading-relaxed text-[#5f6368]">
+          * 추정 HbA1c는 평균 혈당(eAG) 기반 단순 계산 참고치이며 실제 병원 당화혈색소 검사가 아닙니다. 본 리포트는 개인 기록용 참고 자료로, 진단·처방 변경은 반드시 담당 의료진과 상의하세요.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom-Center Floating Action Button (FAB) -->
+  <div id="scanFabWrap" class="scan-fab-wrap no-print">
+    <button id="scanFabBtn" type="button" aria-label="혈당 스캔" title="혈당 스캔" class="scan-fab inline-flex min-h-[58px] items-center justify-center gap-2.5 rounded-full bg-[#1a73e8] px-7 py-3.5 text-[15px] font-bold tracking-tight text-white transition hover:bg-[#1557b0] active:scale-95 disabled:cursor-wait disabled:opacity-90">
+      <svg id="scanFabIcon" class="h-6 w-6 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 8V6a2 2 0 0 1 2-2h2"/>
+        <path d="M16 4h2a2 2 0 0 1 2 2v2"/>
+        <path d="M20 16v2a2 2 0 0 1-2 2h-2"/>
+        <path d="M8 20H6a2 2 0 0 1-2-2v-2"/>
+        <circle cx="12" cy="12" r="3"/>
+      </svg>
+      <svg id="scanFabSpinner" class="hidden h-5 w-5 shrink-0 fab-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.3" stroke-width="3"/>
+        <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <span id="scanFabLabel">혈당 스캔</span>
+    </button>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast-above-fab pointer-events-none fixed inset-x-0 z-50 mx-auto w-fit max-w-[90vw] translate-y-4 rounded-full bg-[#323232] px-4 py-2 text-xs font-medium text-white opacity-0 shadow-lg transition-all duration-200"></div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'dangscan_records_v1';
+      const AI_KEY_STORAGE = 'dangscan_gemini_api_key';
+      const AI_MODEL_STORAGE = 'dangscan_gemini_model';
+      const AI_AUTOSAVE_STORAGE = 'dangscan_auto_save_on_scan';
+      const AI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+      const AI_PRESET_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.8-flash'];
+      const AI_RETIRED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-2.5-flash-lite']);
+
+      let stream = null;
+      let isLocked = false;
+      let isAiBusy = false;
+      let autoResumeTimer = null;
+      let selectedUnit = 'mg/dL';
+      let selectedTag = '공복';
+      let reportRange = '7';
+      let memoryRecords = [];
+      let pendingDeleteId = null;
+      let deleteTimer = null;
+      let toastTimer = null;
+
+      const el = {
+        scanStatusPill: document.getElementById('scanStatusPill'),
+        scanStatusDot: document.getElementById('scanStatusDot'),
+        scanStatusLabel: document.getElementById('scanStatusLabel'),
+        cameraVideo: document.getElementById('cameraVideo'),
+        lockFlash: document.getElementById('lockFlash'),
+        viewfinderHint: document.getElementById('viewfinderHint'),
+        viewfinderHintText: document.getElementById('viewfinderHintText'),
+        lockedOverlay: document.getElementById('lockedOverlay'),
+        lockedBadgeText: document.getElementById('lockedBadgeText'),
+        apiKeyBanner: document.getElementById('apiKeyBanner'),
+        bannerOpenAiBtn: document.getElementById('bannerOpenAiBtn'),
+        cameraFallback: document.getElementById('cameraFallback'),
+        cameraFallbackTitle: document.getElementById('cameraFallbackTitle'),
+        cameraFallbackDesc: document.getElementById('cameraFallbackDesc'),
+        startCameraBtn: document.getElementById('startCameraBtn'),
+        liveDetectText: document.getElementById('liveDetectText'),
+        liveModelText: document.getElementById('liveModelText'),
+        autoSaveBadge: document.getElementById('autoSaveBadge'),
+        scanFabBtn: document.getElementById('scanFabBtn'),
+        scanFabIcon: document.getElementById('scanFabIcon'),
+        scanFabSpinner: document.getElementById('scanFabSpinner'),
+        scanFabLabel: document.getElementById('scanFabLabel'),
+        glucoseInput: document.getElementById('glucoseInput'),
+        verifyHint: document.getElementById('verifyHint'),
+        timestampInput: document.getElementById('timestampInput'),
+        setNowBtn: document.getElementById('setNowBtn'),
+        memoInput: document.getElementById('memoInput'),
+        saveBtn: document.getElementById('saveBtn'),
+        rescanBtn: document.getElementById('rescanBtn'),
+        heroValue: document.getElementById('heroValue'),
+        heroUnit: document.getElementById('heroUnit'),
+        heroMeta: document.getElementById('heroMeta'),
+        heroStatusPill: document.getElementById('heroStatusPill'),
+        heroTodayAvg: document.getElementById('heroTodayAvg'),
+        heroTir: document.getElementById('heroTir'),
+        heroTotalCount: document.getElementById('heroTotalCount'),
+        recordsList: document.getElementById('recordsList'),
+        emptyRecords: document.getElementById('emptyRecords'),
+        exportCsvBtn: document.getElementById('exportCsvBtn'),
+        openReportBtn: document.getElementById('openReportBtn'),
+        reportModal: document.getElementById('reportModal'),
+        closeReportBtn: document.getElementById('closeReportBtn'),
+        printReportBtn: document.getElementById('printReportBtn'),
+        reportNameInput: document.getElementById('reportNameInput'),
+        tirLowInput: document.getElementById('tirLowInput'),
+        tirHighInput: document.getElementById('tirHighInput'),
+        reportSubMeta: document.getElementById('reportSubMeta'),
+        reportGenDate: document.getElementById('reportGenDate'),
+        kpiCount: document.getElementById('kpiCount'),
+        kpiAvg: document.getElementById('kpiAvg'),
+        kpiMinMax: document.getElementById('kpiMinMax'),
+        kpiTir: document.getElementById('kpiTir'),
+        kpiTirRange: document.getElementById('kpiTirRange'),
+        kpiEhb: document.getElementById('kpiEhb'),
+        reportTagGrid: document.getElementById('reportTagGrid'),
+        reportChartWrap: document.getElementById('reportChartWrap'),
+        reportTableNote: document.getElementById('reportTableNote'),
+        reportTableBody: document.getElementById('reportTableBody'),
+        openAiSettingsBtn: document.getElementById('openAiSettingsBtn'),
+        aiSettingsModal: document.getElementById('aiSettingsModal'),
+        closeAiSettingsBtn: document.getElementById('closeAiSettingsBtn'),
+        aiApiKeyInput: document.getElementById('aiApiKeyInput'),
+        aiModelSelect: document.getElementById('aiModelSelect'),
+        aiCustomModelInput: document.getElementById('aiCustomModelInput'),
+        aiAutoSaveToggle: document.getElementById('aiAutoSaveToggle'),
+        aiSettingsStatus: document.getElementById('aiSettingsStatus'),
+        saveAiSettingsBtn: document.getElementById('saveAiSettingsBtn'),
+        testAiKeyBtn: document.getElementById('testAiKeyBtn'),
+        clearAiKeyBtn: document.getElementById('clearAiKeyBtn'),
+        toast: document.getElementById('toast'),
+      };
+
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.remove('opacity-0', 'translate-y-4');
+        el.toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.add('opacity-0', 'translate-y-4');
+          el.toast.classList.remove('opacity-100', 'translate-y-0');
+        }, 2500);
+      }
+
+      function normalizeModelId(m) {
+        return String(m || '').trim().replace(/^models\//, '') || AI_DEFAULT_MODEL;
+      }
+
+      function getAiConfig() {
+        try {
+          const apiKey = (localStorage.getItem(AI_KEY_STORAGE) || '').trim();
+          let model = normalizeModelId(localStorage.getItem(AI_MODEL_STORAGE) || AI_DEFAULT_MODEL);
+          if (AI_RETIRED_MODELS.has(model)) {
+            model = AI_DEFAULT_MODEL;
+            localStorage.setItem(AI_MODEL_STORAGE, model);
+          }
+          const autoSave = localStorage.getItem(AI_AUTOSAVE_STORAGE) === 'true';
+          return { apiKey, model, autoSave };
+        } catch {
+          return { apiKey: '', model: AI_DEFAULT_MODEL, autoSave: false };
+        }
+      }
+
+      function setScanStatus(mode, text) {
+        if (mode === 'scanning') {
+          el.scanStatusPill.className = 'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#e8f0fe] px-2.5 py-1.5 text-[11px] font-semibold text-[#174ea6]';
+          el.scanStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-[#1a73e8] scan-pulse';
+        } else if (mode === 'locked') {
+          el.scanStatusPill.className = 'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#e6f4ea] px-2.5 py-1.5 text-[11px] font-semibold text-[#137333]';
+          el.scanStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-[#137333]';
+        } else if (mode === 'paused') {
+          el.scanStatusPill.className = 'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#f1f3f4] px-2.5 py-1.5 text-[11px] font-semibold text-[#5f6368]';
+          el.scanStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-[#80868b]';
+        } else {
+          el.scanStatusPill.className = 'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#fce8e6] px-2.5 py-1.5 text-[11px] font-semibold text-[#c5221f]';
+          el.scanStatusDot.className = 'h-1.5 w-1.5 rounded-full bg-[#c5221f]';
+        }
+        el.scanStatusLabel.textContent = text;
+      }
+
+      function syncFabUi() {
+        el.scanFabBtn.disabled = isAiBusy;
+        if (isAiBusy) {
+          el.scanFabIcon.classList.add('hidden');
+          el.scanFabSpinner.classList.remove('hidden');
+          el.scanFabLabel.textContent = 'AI 분석 중…';
+        } else if (isLocked) {
+          el.scanFabIcon.classList.remove('hidden');
+          el.scanFabSpinner.classList.add('hidden');
+          el.scanFabLabel.textContent = '다시 스캔';
+        } else {
+          el.scanFabIcon.classList.remove('hidden');
+          el.scanFabSpinner.classList.add('hidden');
+          el.scanFabLabel.textContent = '혈당 스캔';
+        }
+      }
+
+      function syncScannerStateUi() {
+        const { apiKey, model, autoSave } = getAiConfig();
+        el.liveModelText.textContent = `모델: ${model} · 버튼 탭 시 1회 판독`;
+        el.autoSaveBadge.classList.toggle('hidden', !autoSave);
+        syncFabUi();
+
+        if (!apiKey) {
+          el.apiKeyBanner.classList.remove('hidden');
+          el.viewfinderHint.classList.add('hidden');
+          el.liveDetectText.textContent = 'API 키 등록 필요';
+          setScanStatus('paused', '키 필요');
+          return;
+        }
+        el.apiKeyBanner.classList.add('hidden');
+        if (isLocked) {
+          setScanStatus('locked', '인식 완료');
+        } else if (!stream) {
+          setScanStatus('error', '카메라 필요');
+          el.liveDetectText.textContent = '카메라 연결 필요';
+        } else if (isAiBusy) {
+          el.viewfinderHint.classList.remove('hidden');
+          el.viewfinderHintText.textContent = 'Gemini AI가 화면을 분석하고 있습니다…';
+          el.liveDetectText.textContent = 'AI 분석 중…';
+          setScanStatus('scanning', 'AI 분석 중');
+        } else {
+          el.viewfinderHint.classList.remove('hidden');
+          el.viewfinderHintText.textContent = '혈당계 화면을 맞춘 뒤 하단 버튼을 눌러 스캔하세요';
+          el.liveDetectText.textContent = '스캔 준비 완료';
+          setScanStatus('paused', '준비 완료');
+        }
+      }
+
+      function getNowLocalInputValue() {
+        const d = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function formatDisplayTime(val) {
+        if (!val) return '-';
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) return val;
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function loadRecords() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return memoryRecords;
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return memoryRecords;
+        }
+      }
+
+      function saveRecords(records) {
+        memoryRecords = records;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch {}
+      }
+
+      function setUnitUi(unit) {
+        selectedUnit = unit;
+        document.querySelectorAll('.unit-btn').forEach(b => {
+          b.className = b.dataset.unit === selectedUnit
+            ? 'unit-btn flex-1 rounded-full bg-[#1a73e8] text-xs font-semibold text-white transition'
+            : 'unit-btn flex-1 rounded-full border border-[#e0e3e7] bg-white text-xs font-semibold text-[#5f6368] transition hover:bg-[#f8f9fa]';
+        });
+      }
+
+      // ============================================================
+      // AI-ONLY ON-DEMAND GEMINI VISION SCANNER (BOTTOM FAB)
+      // ============================================================
+      function triggerLockFeedback(badgeText) {
+        if (navigator.vibrate) {
+          try { navigator.vibrate(50); } catch {}
+        }
+        el.lockFlash.classList.remove('hidden', 'lock-flash');
+        void el.lockFlash.offsetWidth;
+        el.lockFlash.classList.add('lock-flash');
+        el.lockedOverlay.classList.remove('hidden');
+        el.lockedBadgeText.textContent = badgeText;
+        el.viewfinderHint.classList.add('hidden');
+      }
+
+      function persistRecord(rec) {
+        const records = loadRecords();
+        records.push(rec);
+        saveRecords(records);
+        el.glucoseInput.value = '';
+        el.memoInput.value = '';
+        el.verifyHint.classList.add('hidden');
+        el.timestampInput.value = getNowLocalInputValue();
+        renderRecords();
+      }
+
+      function lockRecognizedValue(valStr, unit, confidence) {
+        clearTimeout(autoResumeTimer);
+        const { autoSave } = getAiConfig();
+        isLocked = true;
+        if (stream) el.cameraVideo.pause();
+
+        if (autoSave) {
+          const rec = {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            value: valStr,
+            unit,
+            tag: selectedTag,
+            timestamp: el.timestampInput.value || getNowLocalInputValue(),
+            memo: el.memoInput.value.trim(),
+          };
+          persistRecord(rec);
+          triggerLockFeedback(`자동 저장 완료 · ${valStr} ${unit}`);
+          el.liveDetectText.textContent = `자동 저장됨: ${valStr} ${unit}`;
+          showToast(`${valStr} ${unit} 자동 저장됨 · 기기 화면과 대조해 주세요`);
+          syncScannerStateUi();
+          autoResumeTimer = setTimeout(() => {
+            resumeLiveScan();
+          }, 1100);
+          return;
+        }
+
+        triggerLockFeedback(`AI 인식 완료 · ${valStr} ${unit}`);
+        setUnitUi(unit);
+        el.glucoseInput.value = valStr;
+        el.verifyHint.classList.remove('hidden');
+        el.verifyHint.textContent = confidence === 'high' ? 'AI 인식 · 기기와 대조 후 저장' : 'AI 저신뢰 · 반드시 확인 후 저장';
+        el.verifyHint.className = confidence === 'high'
+          ? 'rounded-full bg-[#e6f4ea] px-2.5 py-0.5 text-[11px] font-semibold text-[#137333]'
+          : 'rounded-full bg-[#fef7e0] px-2.5 py-0.5 text-[11px] font-semibold text-[#b06000]';
+        el.liveDetectText.textContent = `인식됨: ${valStr} ${unit}`;
+        syncScannerStateUi();
+        el.glucoseInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+
+      function resumeLiveScan() {
+        clearTimeout(autoResumeTimer);
+        isLocked = false;
+        el.lockedOverlay.classList.add('hidden');
+        if (stream) {
+          el.cameraVideo.play().catch(() => {});
+          syncScannerStateUi();
+        } else {
+          startCamera();
+        }
+      }
+
+      async function handleScanFabClick() {
+        if (isAiBusy) return;
+        const { apiKey, model } = getAiConfig();
+        if (!apiKey) {
+          openAiSettings('AI 스캔을 사용하려면 먼저 Gemini API 키를 입력해 주세요');
+          return;
+        }
+        if (isLocked) {
+          resumeLiveScan();
+          return;
+        }
+        if (!stream) {
+          startCamera();
+          return;
+        }
+        const vw = el.cameraVideo.videoWidth;
+        const vh = el.cameraVideo.videoHeight;
+        if (!vw || !vh) {
+          showToast('카메라 화면을 불러온 뒤 다시 눌러주세요');
+          return;
+        }
+
+        isAiBusy = true;
+        syncScannerStateUi();
+        try {
+          const cap = document.createElement('canvas');
+          const sc = Math.min(1.0, 640 / Math.max(vw, vh));
+          cap.width = Math.round(vw * sc);
+          cap.height = Math.round(vh * sc);
+          cap.getContext('2d').drawImage(el.cameraVideo, 0, 0, cap.width, cap.height);
+          const base64Data = cap.toDataURL('image/jpeg', 0.75).split(',')[1];
+
+          const prompt = [
+            'You are reading a digital blood glucose meter LCD screen from a camera photo.',
+            'Extract ONLY the single largest main blood glucose numeric reading shown on the primary centered meter.',
+            'Ignore battery icons, dates, times, mg/dL or mmol/L text, brand names, watermarks, browser UI, or partial secondary meters near the edges.',
+            'If no clear glucose reading is visible, return value as null.',
+            'Return ONLY strict JSON with no markdown:',
+            '{"value": number|null, "unit": "mg/dL"|"mmol/L"|null, "confidence": "high"|"low"}'
+          ].join(' ');
+
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: 'image/jpeg', data: base64Data } },
+                ],
+              }],
+              generationConfig: { temperature: 0, maxOutputTokens: 64, responseMimeType: 'application/json' },
+            }),
+          });
+
+          if (!res.ok) {
+            if (res.status === 404) {
+              el.liveDetectText.textContent = `모델 오류(404): ${model}`;
+              showToast(`모델(${model})을 찾을 수 없습니다(404). AI 설정에서 확인하세요`);
+            } else if (res.status === 400 || res.status === 403) {
+              el.liveDetectText.textContent = 'API 키 인증 오류';
+              showToast('Gemini API 키가 올바르지 않거나 권한이 없습니다');
+            } else if (res.status === 429) {
+              el.liveDetectText.textContent = '호출 한도 초과(429)';
+              showToast('AI 호출 한도를 초과했습니다. 잠시 후 다시 시도하세요');
+            } else {
+              el.liveDetectText.textContent = `AI 오류 (${res.status})`;
+              showToast(`AI 요청 실패 (HTTP ${res.status})`);
+            }
+            return;
+          }
+
+          const data = await res.json();
+          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) {
+            el.liveDetectText.textContent = '인식 실패 · 다시 시도';
+            showToast('화면에서 혈당 수치를 찾지 못했습니다');
+            return;
+          }
+          const parsed = JSON.parse(jsonMatch[0]);
+          const val = Number(parsed?.value);
+          const unit = parsed?.unit === 'mmol/L' ? 'mmol/L' : 'mg/dL';
+          const okRange = parsed?.value !== null && !Number.isNaN(val) && (
+            unit === 'mmol/L' ? (val >= 1.1 && val <= 33.3) : (val >= 20 && val <= 600)
+          );
+
+          if (okRange) {
+            const valStr = unit === 'mmol/L' ? val.toFixed(1) : String(Math.round(val));
+            lockRecognizedValue(valStr, unit, parsed?.confidence === 'high' ? 'high' : 'low');
+          } else {
+            el.liveDetectText.textContent = '숫자 미감지 · 다시 시도';
+            showToast('혈당계 숫자가 뚜렷하게 보이도록 비춘 뒤 다시 눌러주세요');
+          }
+        } catch (err) {
+          console.warn('Gemini scan error:', err);
+          el.liveDetectText.textContent = '네트워크 오류';
+          showToast('네트워크 오류로 AI 판독에 실패했습니다');
+        } finally {
+          isAiBusy = false;
+          if (!isLocked) syncScannerStateUi();
+          else syncFabUi();
+        }
+      }
+
+      async function startCamera() {
+        el.cameraFallback.classList.add('hidden');
+        setScanStatus('scanning', '카메라 연결 중');
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          el.cameraFallback.classList.remove('hidden');
+          el.cameraFallbackTitle.textContent = '실시간 카메라를 사용할 수 없습니다';
+          el.cameraFallbackDesc.textContent = 'HTTPS 환경의 최신 모바일 브라우저에서 열어주세요.';
+          setScanStatus('error', '카메라 미지원');
+          return;
+        }
+        try {
+          if (stream) stream.getTracks().forEach(t => t.stop());
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false,
+          });
+          el.cameraVideo.srcObject = stream;
+          await el.cameraVideo.play();
+          isLocked = false;
+          el.lockedOverlay.classList.add('hidden');
+          syncScannerStateUi();
+        } catch (err) {
+          console.warn('Camera open failed:', err);
+          stream = null;
+          el.cameraFallback.classList.remove('hidden');
+          el.cameraFallbackTitle.textContent = '카메라 권한을 허용해 주세요';
+          el.cameraFallbackDesc.innerHTML = 'AI 스캔을 위해 HTTPS 환경에서<br>카메라 접근 권한을 허용한 뒤 다시 눌러주세요.';
+          syncScannerStateUi();
+        }
+      }
+
+      // ============================================================
+      // AI SETTINGS MODAL
+      // ============================================================
+      function setAiSettingsStatus(kind, msg) {
+        el.aiSettingsStatus.classList.remove('hidden');
+        el.aiSettingsStatus.textContent = msg;
+        if (kind === 'ok') {
+          el.aiSettingsStatus.className = 'rounded-xl bg-[#e6f4ea] px-3 py-2 text-[11px] font-semibold text-[#137333]';
+        } else if (kind === 'err') {
+          el.aiSettingsStatus.className = 'rounded-xl bg-[#fce8e6] px-3 py-2 text-[11px] font-semibold text-[#c5221f]';
+        } else {
+          el.aiSettingsStatus.className = 'rounded-xl bg-[#e8f0fe] px-3 py-2 text-[11px] font-semibold text-[#174ea6]';
+        }
+      }
+
+      function getSelectedAiModel() {
+        return el.aiModelSelect.value === 'custom'
+          ? normalizeModelId(el.aiCustomModelInput.value)
+          : normalizeModelId(el.aiModelSelect.value);
+      }
+
+      function openAiSettings(promptMsg) {
+        const { apiKey, model, autoSave } = getAiConfig();
+        el.aiApiKeyInput.value = apiKey;
+        el.aiAutoSaveToggle.checked = autoSave;
+        if (AI_PRESET_MODELS.includes(model)) {
+          el.aiModelSelect.value = model;
+          el.aiCustomModelInput.classList.add('hidden');
+        } else {
+          el.aiModelSelect.value = 'custom';
+          el.aiCustomModelInput.value = model;
+          el.aiCustomModelInput.classList.remove('hidden');
+        }
+        if (typeof promptMsg === 'string' && promptMsg) {
+          setAiSettingsStatus('info', promptMsg);
+        } else {
+          el.aiSettingsStatus.classList.add('hidden');
+        }
+        el.aiSettingsModal.classList.remove('hidden');
+      }
+
+      el.openAiSettingsBtn.addEventListener('click', () => openAiSettings());
+      el.bannerOpenAiBtn.addEventListener('click', () => openAiSettings());
+      el.closeAiSettingsBtn.addEventListener('click', () => el.aiSettingsModal.classList.add('hidden'));
+      el.aiSettingsModal.addEventListener('click', e => { if (e.target === el.aiSettingsModal) el.aiSettingsModal.classList.add('hidden'); });
+      el.aiModelSelect.addEventListener('change', () => {
+        el.aiCustomModelInput.classList.toggle('hidden', el.aiModelSelect.value !== 'custom');
+      });
+      el.saveAiSettingsBtn.addEventListener('click', () => {
+        const key = el.aiApiKeyInput.value.trim();
+        const model = getSelectedAiModel();
+        try {
+          if (key) localStorage.setItem(AI_KEY_STORAGE, key);
+          else localStorage.removeItem(AI_KEY_STORAGE);
+          localStorage.setItem(AI_MODEL_STORAGE, model);
+          localStorage.setItem(AI_AUTOSAVE_STORAGE, el.aiAutoSaveToggle.checked ? 'true' : 'false');
+          syncScannerStateUi();
+          setAiSettingsStatus('ok', key ? `저장됨 (${model})` : 'API 키가 비어 있습니다');
+          showToast(key ? 'AI 설정이 저장되었습니다' : 'API 키를 비웠습니다');
+        } catch {
+          setAiSettingsStatus('err', '브라우저 저장소(localStorage)에 저장하지 못했습니다');
+        }
+      });
+      el.clearAiKeyBtn.addEventListener('click', () => {
+        try {
+          localStorage.removeItem(AI_KEY_STORAGE);
+          el.aiApiKeyInput.value = '';
+          syncScannerStateUi();
+          setAiSettingsStatus('info', 'API 키가 이 기기에서 삭제되었습니다');
+          showToast('API 키를 삭제했습니다');
+        } catch {
+          setAiSettingsStatus('err', '키 삭제에 실패했습니다');
+        }
+      });
+      el.testAiKeyBtn.addEventListener('click', async () => {
+        const key = el.aiApiKeyInput.value.trim();
+        const model = getSelectedAiModel();
+        if (!key) { setAiSettingsStatus('err', '먼저 API 키를 입력해 주세요'); return; }
+        setAiSettingsStatus('info', '연결 테스트 중…');
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: 'Reply with OK' }] }],
+              generationConfig: { maxOutputTokens: 8 },
+            }),
+          });
+          if (res.ok) {
+            setAiSettingsStatus('ok', `연결 성공! (${model})`);
+          } else if (res.status === 404) {
+            try {
+              const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+              if (listRes.ok) {
+                const listData = await listRes.json();
+                const avail = (listData.models || [])
+                  .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+                  .map(m => normalizeModelId(m.name))
+                  .slice(0, 3);
+                setAiSettingsStatus('err', avail.length
+                  ? `모델(${model})을 찾을 수 없습니다(404). 사용 가능 예시: ${avail.join(', ')}`
+                  : `모델(${model})을 찾을 수 없습니다(404). 모델 이름을 확인해 주세요`);
+              } else {
+                setAiSettingsStatus('err', `모델(${model})을 찾을 수 없습니다(404). 다른 모델을 선택해 주세요`);
+              }
+            } catch {
+              setAiSettingsStatus('err', `모델(${model})을 찾을 수 없습니다(404). 다른 모델을 선택해 주세요`);
+            }
+          } else if (res.status === 400 || res.status === 403) {
+            setAiSettingsStatus('err', 'API 키가 유효하지 않거나 권한이 없습니다');
+          } else if (res.status === 429) {
+            setAiSettingsStatus('err', '할당량 초과(429) — 잠시 후 다시 시도하세요');
+          } else {
+            setAiSettingsStatus('err', `연결 실패 (HTTP ${res.status})`);
+          }
+        } catch {
+          setAiSettingsStatus('err', '네트워크 오류로 연결할 수 없습니다');
+        }
+      });
+
+      // ============================================================
+      // RECORDS, HERO SUMMARY, CSV EXPORT & A4 REPORT
+      // ============================================================
+      function getRangeStatus(mg) {
+        if (mg < 70) return { label: '낮음', bg: 'bg-[#fce8e6]', fg: 'text-[#c5221f]' };
+        if (mg > 180) return { label: '높음', bg: 'bg-[#fef7e0]', fg: 'text-[#b06000]' };
+        return { label: '목표 범위', bg: 'bg-[#e6f4ea]', fg: 'text-[#137333]' };
+      }
+
+      function toMgDl(rec) {
+        const v = Number(String(rec.value).replace(',', '.'));
+        if (Number.isNaN(v)) return null;
+        return rec.unit === 'mmol/L' ? v * 18.0182 : v;
+      }
+
+      function updateHeroSummary(records) {
+        el.heroTotalCount.textContent = `${records.length}건`;
+        if (!records.length) {
+          el.heroValue.textContent = '-';
+          el.heroUnit.textContent = 'mg/dL';
+          el.heroMeta.textContent = '저장된 기록이 없습니다';
+          el.heroStatusPill.textContent = '대기 중';
+          el.heroStatusPill.className = 'shrink-0 rounded-full bg-[#e8f0fe] px-3 py-1 text-xs font-semibold text-[#174ea6]';
+          el.heroTodayAvg.textContent = '-';
+          el.heroTir.textContent = '-';
+          return;
+        }
+        const latest = records[0];
+        const st = getRangeStatus(toMgDl(latest) || 0);
+        el.heroValue.textContent = String(latest.value);
+        el.heroUnit.textContent = latest.unit;
+        el.heroMeta.textContent = `${latest.tag} · ${formatDisplayTime(latest.timestamp)}`;
+        el.heroStatusPill.textContent = st.label;
+        el.heroStatusPill.className = `shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${st.bg} ${st.fg}`;
+
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayMgs = records.filter(r => String(r.timestamp).slice(0, 10) === todayStr).map(toMgDl).filter(v => v !== null);
+        el.heroTodayAvg.textContent = todayMgs.length ? `${Math.round(todayMgs.reduce((a, b) => a + b, 0) / todayMgs.length)}` : '-';
+
+        const recentMgs = records.slice(0, 30).map(toMgDl).filter(v => v !== null);
+        if (recentMgs.length) {
+          const inR = recentMgs.filter(v => v >= 70 && v <= 180).length;
+          el.heroTir.textContent = `${Math.round((inR / recentMgs.length) * 100)}%`;
+        } else {
+          el.heroTir.textContent = '-';
+        }
+      }
+
+      function renderRecords() {
+        const records = loadRecords().slice().sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+        updateHeroSummary(records);
+        if (!records.length) {
+          el.recordsList.innerHTML = '';
+          el.emptyRecords.classList.remove('hidden');
+          return;
+        }
+        el.emptyRecords.classList.add('hidden');
+        el.recordsList.innerHTML = records.map(r => {
+          const st = getRangeStatus(toMgDl(r) || 0);
+          const isPending = pendingDeleteId === r.id;
+          return `
+            <div class="flex items-center justify-between gap-2 rounded-2xl border border-[#e0e3e7] bg-[#f8f9fa]/70 px-3.5 py-2.5">
+              <div class="min-w-0">
+                <div class="flex items-baseline gap-1.5">
+                  <span class="tabular-nums text-lg font-bold text-[#1f1f1f]">${escapeHtml(r.value)}</span>
+                  <span class="text-[11px] font-medium text-[#5f6368]">${escapeHtml(r.unit)}</span>
+                  <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${st.bg} ${st.fg}">${st.label}</span>
+                  <span class="rounded-full bg-[#e8f0fe] px-2 py-0.5 text-[10px] font-semibold text-[#174ea6]">${escapeHtml(r.tag)}</span>
+                </div>
+                <p class="mt-0.5 truncate text-[11px] text-[#5f6368] tabular-nums">
+                  ${escapeHtml(formatDisplayTime(r.timestamp))}${r.memo ? ' · ' + escapeHtml(r.memo) : ''}
+                </p>
+              </div>
+              <button type="button" data-delete-id="${escapeHtml(r.id)}" class="delete-btn shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${isPending ? 'bg-[#c5221f] text-white' : 'border border-[#e0e3e7] bg-white text-[#5f6368] hover:bg-[#fce8e6] hover:text-[#c5221f]'}">
+                ${isPending ? '확인' : '삭제'}
+              </button>
+            </div>`;
+        }).join('');
+      }
+
+      function exportCsv() {
+        const records = loadRecords().slice().sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+        if (!records.length) { showToast('내보낼 기록이 없습니다'); return; }
+        const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const rows = [['일시', '수치', '단위', '측정 시점', '메모']];
+        for (const r of records) rows.push([formatDisplayTime(r.timestamp), r.value, r.unit, r.tag, r.memo || '']);
+        const csv = '\uFEFF' + rows.map(row => row.map(esc).join(',')).join('\r\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `dangscan_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('CSV 파일을 내려받았습니다');
+      }
+
+      function renderReport() {
+        const all = loadRecords().slice().sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+        const tirLo = Math.max(20, Number(el.tirLowInput.value) || 70);
+        const tirHi = Math.max(tirLo + 10, Number(el.tirHighInput.value) || 180);
+        const now = new Date();
+        let filtered = all;
+        let rangeLabel = '전체 기간';
+        if (reportRange !== 'all') {
+          const days = Number(reportRange);
+          const cutoff = new Date(now.getTime() - days * 86400000);
+          filtered = all.filter(r => { const d = new Date(r.timestamp); return !Number.isNaN(d.getTime()) && d >= cutoff; });
+          rangeLabel = `최근 ${days}일`;
+        }
+        const name = el.reportNameInput.value.trim();
+        el.reportSubMeta.textContent = `${rangeLabel}${name ? ` · ${name}` : ''}`;
+        el.reportGenDate.textContent = `생성: ${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        el.kpiTirRange.textContent = `${tirLo}~${tirHi}`;
+
+        const mgs = filtered.map(toMgDl).filter(v => v !== null);
+        el.kpiCount.textContent = `${mgs.length}회`;
+        if (!mgs.length) {
+          el.kpiAvg.textContent = '-';
+          el.kpiMinMax.textContent = '-';
+          el.kpiTir.textContent = '-';
+          el.kpiEhb.textContent = '-';
+          el.reportTagGrid.innerHTML = '';
+          el.reportChartWrap.innerHTML = '<p class="py-8 text-center text-xs text-[#80868b]">해당 기간의 기록이 없습니다.</p>';
+          el.reportTableNote.textContent = '';
+          el.reportTableBody.innerHTML = '';
+          return;
+        }
+        const avg = mgs.reduce((a, b) => a + b, 0) / mgs.length;
+        const mn = Math.min(...mgs), mx = Math.max(...mgs);
+        const inR = mgs.filter(v => v >= tirLo && v <= tirHi).length;
+        const ehb = (avg + 46.7) / 28.7;
+        el.kpiAvg.textContent = `${Math.round(avg)}`;
+        el.kpiMinMax.textContent = `${Math.round(mn)} / ${Math.round(mx)}`;
+        el.kpiTir.textContent = `${Math.round((inR / mgs.length) * 100)}%`;
+        el.kpiEhb.textContent = `${ehb.toFixed(1)}%`;
+
+        const tags = ['공복', '식전', '식후 2시간', '취침 전', '기타'];
+        el.reportTagGrid.innerHTML = tags.map(t => {
+          const tv = filtered.filter(r => r.tag === t).map(toMgDl).filter(v => v !== null);
+          const lbl = tv.length ? `${Math.round(tv.reduce((a, b) => a + b, 0) / tv.length)}` : '-';
+          return `<div class="rounded-lg border border-[#e0e3e7] bg-[#f8f9fa] px-2 py-1.5"><div class="text-[10px] text-[#5f6368]">${t}</div><div class="text-xs font-bold tabular-nums text-[#1f1f1f]">${lbl}</div><div class="text-[9px] text-[#80868b]">${tv.length}건</div></div>`;
+        }).join('');
+
+        // Compact SVG Trend Chart
+        const W = 680, H = 175, pL = 34, pR = 14, pT = 12, pB = 22;
+        const yMin = Math.min(50, Math.floor((mn - 15) / 10) * 10);
+        const yMax = Math.max(220, Math.ceil((mx + 20) / 10) * 10);
+        const xOf = i => mgs.length === 1 ? (pL + (W - pL - pR) / 2) : (pL + (i / (mgs.length - 1)) * (W - pL - pR));
+        const yOf = v => pT + (1 - (v - yMin) / Math.max(1, yMax - yMin)) * (H - pT - pB);
+        const yTirTop = Math.max(pT, yOf(tirHi)), yTirBot = Math.min(H - pB, yOf(tirLo));
+        const pts = mgs.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+        const circles = mgs.map((v, i) => {
+          const fill = v < tirLo ? '#c5221f' : (v > tirHi ? '#b06000' : '#1a73e8');
+          return `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="3.2" fill="${fill}" stroke="#fff" stroke-width="1"/>`;
+        }).join('');
+        el.reportChartWrap.innerHTML = `
+          <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">
+            <rect x="${pL}" y="${yTirTop}" width="${W - pL - pR}" height="${Math.max(0, yTirBot - yTirTop)}" fill="#e6f4ea" opacity="0.7"/>
+            <line x1="${pL}" y1="${yOf(tirHi)}" x2="${W - pR}" y2="${yOf(tirHi)}" stroke="#137333" stroke-dasharray="3 3" stroke-width="0.9"/>
+            <line x1="${pL}" y1="${yOf(tirLo)}" x2="${W - pR}" y2="${yOf(tirLo)}" stroke="#c5221f" stroke-dasharray="3 3" stroke-width="0.9"/>
+            <text x="${pL - 5}" y="${yOf(tirHi) + 3}" text-anchor="end" font-size="9" fill="#137333">${tirHi}</text>
+            <text x="${pL - 5}" y="${yOf(tirLo) + 3}" text-anchor="end" font-size="9" fill="#c5221f">${tirLo}</text>
+            <text x="${pL - 5}" y="${pT + 6}" text-anchor="end" font-size="9" fill="#80868b">${yMax}</text>
+            <text x="${pL - 5}" y="${H - pB}" text-anchor="end" font-size="9" fill="#80868b">${yMin}</text>
+            ${mgs.length > 1 ? `<polyline fill="none" stroke="#1a73e8" stroke-width="2" points="${pts}"/>` : ''}
+            ${circles}
+          </svg>`;
+
+        const rev = filtered.slice().reverse();
+        const capped = rev.slice(0, 14);
+        el.reportTableNote.textContent = rev.length > 14 ? `최신 14건 표시 (전체 ${rev.length}건)` : `총 ${rev.length}건`;
+        el.reportTableBody.innerHTML = capped.map(r => {
+          const mg = toMgDl(r) || 0;
+          const st = mg < tirLo ? { l: '낮음', c: 'text-[#c5221f]' } : (mg > tirHi ? { l: '높음', c: 'text-[#b06000]' } : { l: '목표', c: 'text-[#137333]' });
+          return `<tr class="border-b border-[#f1f3f4]">
+            <td class="px-2 py-1 tabular-nums text-[#3c4043]">${escapeHtml(formatDisplayTime(r.timestamp))}</td>
+            <td class="px-2 py-1 text-[#3c4043]">${escapeHtml(r.tag)}</td>
+            <td class="px-2 py-1 text-right font-bold tabular-nums">${escapeHtml(r.value)} <span class="font-normal text-[#80868b]">${escapeHtml(r.unit)}</span></td>
+            <td class="px-2 py-1 font-semibold ${st.c}">${st.l}</td>
+            <td class="px-2 py-1 text-[#5f6368] truncate max-w-[160px]">${escapeHtml(r.memo || '-')}</td>
+          </tr>`;
+        }).join('');
+      }
+
+      // Event Listeners
+      el.startCameraBtn.addEventListener('click', startCamera);
+      el.scanFabBtn.addEventListener('click', handleScanFabClick);
+      el.rescanBtn.addEventListener('click', resumeLiveScan);
+      el.setNowBtn.addEventListener('click', () => { el.timestampInput.value = getNowLocalInputValue(); });
+      el.exportCsvBtn.addEventListener('click', exportCsv);
+
+      document.querySelectorAll('.unit-btn').forEach(btn => {
+        btn.addEventListener('click', () => setUnitUi(btn.dataset.unit));
+      });
+      document.querySelectorAll('.tag-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedTag = btn.dataset.tag;
+          document.querySelectorAll('.tag-btn').forEach(b => {
+            b.className = b.dataset.tag === selectedTag
+              ? 'tag-btn min-h-[34px] rounded-full bg-[#d3e3fd] px-3.5 py-1 text-xs font-semibold text-[#041e49] transition'
+              : 'tag-btn min-h-[34px] rounded-full border border-[#e0e3e7] bg-white px-3.5 py-1 text-xs font-medium text-[#5f6368] transition hover:bg-[#f8f9fa]';
+          });
+        });
+      });
+
+      el.glucoseInput.addEventListener('input', () => {
+        if (!el.verifyHint.classList.contains('hidden')) {
+          el.verifyHint.textContent = '직접 확인/수정됨';
+          el.verifyHint.className = 'rounded-full bg-[#e8f0fe] px-2.5 py-0.5 text-[11px] font-semibold text-[#174ea6]';
+        }
+      });
+
+      el.saveBtn.addEventListener('click', () => {
+        const raw = el.glucoseInput.value.trim().replace(',', '.');
+        const val = Number(raw);
+        const ok = raw !== '' && !Number.isNaN(val) && (
+          selectedUnit === 'mmol/L' ? (val >= 1.1 && val <= 33.3) : (val >= 20 && val <= 600)
+        );
+        if (!ok) {
+          showToast(selectedUnit === 'mmol/L' ? '1.1~33.3 mmol/L 사이 값을 입력해 주세요' : '20~600 mg/dL 사이 값을 입력해 주세요');
+          el.glucoseInput.focus();
+          return;
+        }
+        const rec = {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          value: selectedUnit === 'mmol/L' ? val.toFixed(1) : String(Math.round(val)),
+          unit: selectedUnit,
+          tag: selectedTag,
+          timestamp: el.timestampInput.value || getNowLocalInputValue(),
+          memo: el.memoInput.value.trim(),
+        };
+        persistRecord(rec);
+        showToast(`${rec.value} ${rec.unit} 저장 완료`);
+        resumeLiveScan();
+      });
+
+      el.recordsList.addEventListener('click', e => {
+        const btn = e.target.closest('.delete-btn');
+        if (!btn) return;
+        const id = btn.dataset.deleteId;
+        if (pendingDeleteId === id) {
+          clearTimeout(deleteTimer); pendingDeleteId = null;
+          saveRecords(loadRecords().filter(r => r.id !== id));
+          renderRecords(); showToast('기록이 삭제되었습니다');
+        } else {
+          pendingDeleteId = id; renderRecords();
+          clearTimeout(deleteTimer);
+          deleteTimer = setTimeout(() => { pendingDeleteId = null; renderRecords(); }, 3000);
+        }
+      });
+
+      el.openReportBtn.addEventListener('click', () => { renderReport(); el.reportModal.classList.remove('hidden'); });
+      el.closeReportBtn.addEventListener('click', () => { el.reportModal.classList.add('hidden'); });
+      el.reportModal.addEventListener('click', e => { if (e.target === el.reportModal) el.reportModal.classList.add('hidden'); });
+      el.printReportBtn.addEventListener('click', () => { renderReport(); window.print(); });
+      document.querySelectorAll('.range-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          reportRange = btn.dataset.range;
+          document.querySelectorAll('.range-btn').forEach(b => {
+            b.className = b.dataset.range === reportRange
+              ? 'range-btn rounded-full bg-[#1a73e8] px-3 py-1.5 text-xs font-semibold text-white'
+              : 'range-btn rounded-full border border-[#e0e3e7] bg-white px-3 py-1.5 text-xs font-semibold text-[#5f6368] hover:bg-[#f1f3f4]';
+          });
+          renderReport();
+        });
+      });
+      [el.reportNameInput, el.tirLowInput, el.tirHighInput].forEach(inp => inp.addEventListener('input', renderReport));
+
+      // Init
+      el.timestampInput.value = getNowLocalInputValue();
+      syncScannerStateUi();
+      renderRecords();
+      startCamera();
+    })();
+  </script>
+</body>
+</html>
