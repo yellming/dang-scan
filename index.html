@@ -947,8 +947,29 @@
         return [nzFirst, nzLast];
       }
 
+      function estimateSlotWidth(segs, h) {
+        if (!segs.length) return h * 0.46;
+        const normal = [];
+        for (const [x0, x1] of segs) {
+          const sw = x1 - x0 + 1;
+          const ar = sw / Math.max(1, h);
+          if (ar >= 0.29 && ar <= 0.64) normal.push(sw);
+        }
+        const [rx0, rx1] = segs[segs.length - 1];
+        const rw = rx1 - rx0 + 1;
+        const rar = rw / Math.max(1, h);
+        if (rar >= 0.29 && rar <= 0.64) {
+          if (normal.length) {
+            return 0.55 * rw + 0.45 * medianOf(normal);
+          }
+          return rw;
+        }
+        if (normal.length) return medianOf(normal);
+        return h * 0.48;
+      }
+
       function splitDigits(bin, w, h) {
-        const colSum = new Int32Array(w);
+        const colSum = new Float32Array(w);
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) colSum[x] += bin[y * w + x];
         const thr = Math.max(1, Math.floor(h * 0.05));
         const minRun = Math.max(2, Math.floor(h * 0.03));
@@ -959,7 +980,7 @@
         }
         if (inS && w - st >= minRun) rawSegs.push([st, w - 1]);
         const minMass = Math.max(35, Math.floor(h * h * 0.015));
-        const segs = [];
+        const filtered = [];
         for (const [x0, x1] of rawSegs) {
           let y0 = -1, y1 = -1, mass = 0;
           for (let y = 0; y < h; y++) {
@@ -972,15 +993,84 @@
           if ((x0 <= 3 || x1 >= w - 4) && sw < Math.max(10, Math.floor(h * 0.16))) continue;
           const isGlareTop = y0 < h * 0.25 && sh >= h * 0.35 && sw >= h * 0.25;
           if (!(sh >= h * 0.62 || isGlareTop)) continue;
-          if (sw / Math.max(1, sh) > 0.62 && sh >= h * 0.55) {
-            const midLo = Math.floor(sw * 0.32), midHi = Math.floor(sw * 0.68);
-            let minVal = 1e9, splitRel = midLo;
-            for (let rx = midLo; rx < midHi; rx++) { if (colSum[x0 + rx] < minVal) { minVal = colSum[x0 + rx]; splitRel = rx; } }
-            segs.push([x0, x0 + splitRel - 1]);
-            segs.push([x0 + splitRel + 1, x1]);
-          } else segs.push([x0, x1]);
+          filtered.push([x0, x1]);
         }
-        return segs;
+        if (!filtered.length) return [];
+
+        // Right-anchored fixed-pitch digital-clock slot width W
+        const W = estimateSlotWidth(filtered, h);
+        const finalSegs = [];
+
+        for (const [x0, x1] of filtered) {
+          const sw = x1 - x0 + 1;
+          const ar = sw / Math.max(1, h);
+          const single = classify7SegDigit(bin, w, h, x0, x1);
+
+          // Case A: Explicit '1 + digit' merged-blob splitter (prevents '10' -> '8', '103' -> '83')
+          if ((sw > W * 1.18 || ar > 0.64) && sw < W * 1.85 && ar < 1.05) {
+            const lo = Math.max(3, Math.floor(h * 0.08));
+            const hi = Math.min(sw - Math.max(8, Math.floor(W * 0.62)), Math.floor(h * 0.32));
+            let bestSplit = null, bestScore = -1e9;
+            for (let rel = lo; rel <= hi; rel++) {
+              const leftW = rel;
+              const rightW = sw - rel - 1;
+              if (leftW / Math.max(1, h) > 0.28) continue;
+              if (rightW < W * 0.68 || rightW > W * 1.28) continue;
+              // Solid vertical stroke check on left '1'
+              let nonEmptyRows = 0;
+              for (let y = 0; y < h; y++) {
+                let rowHit = 0;
+                for (let x = x0; x < x0 + rel; x++) { if (bin[y * w + x]) { rowHit = 1; break; } }
+                nonEmptyRows += rowHit;
+              }
+              if (nonEmptyRows / Math.max(1, h) < 0.60) continue;
+              let leftPeak = 0;
+              for (let x = x0; x < x0 + rel; x++) if (colSum[x] > leftPeak) leftPeak = colSum[x];
+              leftPeak /= Math.max(1, h);
+              const rEnd = Math.min(x1 + 1, x0 + rel + Math.max(6, Math.floor(W * 0.38)));
+              let rightPeak = 0;
+              for (let x = x0 + rel + 1; x < rEnd; x++) if (colSum[x] > rightPeak) rightPeak = colSum[x];
+              rightPeak /= Math.max(1, h);
+              if (leftPeak < 0.45 || rightPeak < 0.40) continue;
+              const valley = colSum[x0 + rel] / Math.max(1, h);
+              const vRatio = valley / Math.max(0.01, Math.min(leftPeak, rightPeak));
+              if (vRatio > 0.68) continue;
+              const rightRes = classify7SegDigit(bin, w, h, x0 + rel + 1, x1);
+              const wFit = 1.0 - Math.min(1.0, Math.abs(rightW - W) / Math.max(1, W));
+              const sc = rightRes.conf * 0.50 + wFit * 0.35 + (1.0 - vRatio) * 0.35 + ('023456789'.includes(rightRes.ch) ? 0.08 : -0.15);
+              if (sc > bestScore) {
+                bestScore = sc;
+                bestSplit = { lSeg: [x0, x0 + rel - 1], rSeg: [x0 + rel + 1, x1], rConf: rightRes.conf, vRatio };
+              }
+            }
+            if (bestSplit) {
+              const splitScore = (0.96 + bestSplit.rConf) / 2.0 + 0.16 + (bestSplit.vRatio < 0.42 ? 0.10 : 0.0);
+              let singlePenalty = (sw > W * 1.18 ? 0.24 : 0.0) + (ar > 0.64 ? 0.16 : 0.0);
+              if ('8069'.includes(single.ch)) singlePenalty += 0.10;
+              if (splitScore >= single.conf - singlePenalty) {
+                finalSegs.push(bestSplit.lSeg);
+                finalSegs.push(bestSplit.rSeg);
+                continue;
+              }
+            }
+          }
+
+          // Case B: Symmetric fallback for two full-width digits touching (e.g. '03', '86', '20')
+          if (sw > W * 1.62 || ar > 0.85) {
+            const midLo = Math.max(4, Math.floor(sw * 0.32));
+            const midHi = Math.min(sw - 4, Math.floor(sw * 0.68));
+            if (midHi > midLo) {
+              let minVal = 1e9, splitRel = midLo;
+              for (let rx = midLo; rx <= midHi; rx++) { if (colSum[x0 + rx] < minVal) { minVal = colSum[x0 + rx]; splitRel = rx; } }
+              finalSegs.push([x0, x0 + splitRel - 1]);
+              finalSegs.push([x0 + splitRel + 1, x1]);
+              continue;
+            }
+          }
+
+          finalSegs.push([x0, x1]);
+        }
+        return finalSegs;
       }
 
       function sampleZone(bin, bw, yStart, yEnd, x0f, y0f, x1f, y1f) {
@@ -1133,7 +1223,7 @@
               }
               const deskewed = deskewShear(bandBin, bw, bh);
               const segs = splitDigits(deskewed.bin, deskewed.w, deskewed.h);
-              if (!segs.length || segs.length > 4) continue;
+              if (!segs.length || segs.length > 3) continue;
               let segStr = '';
               const confs = [];
               for (const [sx0, sx1] of segs) {
@@ -1143,7 +1233,8 @@
               }
               const numVal = Number(segStr);
               const avgConf = confs.reduce((a, b) => a + b, 0) / confs.length;
-              const isValid = /^[1-9]\d{1,2}$/.test(segStr) && numVal >= 20 && numVal <= 600 && avgConf >= 0.55;
+              const hundredsOk = segStr.length === 2 || '123456'.includes(segStr[0]);
+              const isValid = /^[1-9]\d{1,2}$/.test(segStr) && hundredsOk && numVal >= 20 && numVal <= 600 && avgConf >= 0.55;
               const rank = (isValid ? 1.0 : 0.0) + avgConf * 0.65 + lcd.score * 0.25 + (invFlag ? -0.05 : 0.0);
               if (rank > bestRank) {
                 bestRank = rank;
