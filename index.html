@@ -1,0 +1,1551 @@
+```html
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="혈당계 7세그먼트 LCD 화면을 자동으로 탐지·보정하여 숫자를 읽고, 수동 확인 후 브라우저(localStorage)에 기록·CSV 내보내기하는 개인용 혈당 기록 웹 앱입니다.">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="혈당 스캐너">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>혈당 스캐너 — 7세그먼트 OCR 기록기</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #0f766e;
+      --accent-hover: #0d5e58;
+    }
+    html, body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", "Inter", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    details > summary {
+      list-style: none;
+    }
+    details > summary::-webkit-details-marker {
+      display: none;
+    }
+    details[open] .chevron-icon {
+      transform: rotate(180deg);
+    }
+    input[type="range"] {
+      accent-color: #0f766e;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      animation: spin 0.8s linear infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900">
+  <div class="mx-auto max-w-md px-4 pt-4 pb-10">
+    <!-- Header -->
+    <header class="mb-4 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+          </svg>
+        </span>
+        <h1 class="truncate text-lg font-bold tracking-tight text-slate-900">혈당 스캐너</h1>
+      </div>
+      <div id="modelBadge" class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-xs">
+        <span id="modelDot" class="h-1.5 w-1.5 rounded-full bg-teal-500"></span>
+        <span id="modelLabel">자동 7세그먼트 + SSD</span>
+      </div>
+    </header>
+
+    <!-- Camera & Auto-Detection Card -->
+    <section class="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <!-- Full-Frame Live Viewport / Photo Preview (NO manual box required) -->
+      <div id="viewport" class="relative h-64 w-full overflow-hidden bg-slate-900 select-none">
+        <video id="cameraVideo" class="hidden h-full w-full object-cover" autoplay playsinline muted></video>
+        <canvas id="detectedOverlayCanvas" class="hidden h-full w-full object-contain bg-slate-950"></canvas>
+
+        <!-- Subtle floating hint when live camera is running -->
+        <div id="liveHint" class="pointer-events-none hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/75 px-3 py-1 text-[11px] font-medium text-teal-200 backdrop-blur-xs">
+          혈당계가 화면에 보이게 찍어주세요 · LCD 자동 탐지
+        </div>
+
+        <!-- Empty / Standby Overlay -->
+        <div id="emptyState" class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+          <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-800 text-teal-400">
+            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+          </div>
+          <div>
+            <p class="text-sm font-medium text-white">전체 사진에서 LCD 숫자를 자동 추출합니다</p>
+            <p id="cameraErrorText" class="mt-1 text-xs text-slate-400">박스 맞춤 없이 카메라 촬영 또는 사진 업로드만 하세요</p>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button id="startCameraBtn" type="button" class="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-500 active:scale-[0.98]">
+              카메라 켜기
+            </button>
+            <label for="photoInput" class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-700 active:scale-[0.98]">
+              사진 선택
+            </label>
+          </div>
+        </div>
+
+        <!-- Compact Floating Actions when Active -->
+        <div id="activeControls" class="hidden absolute right-2 top-2 flex items-center gap-1.5">
+          <label for="photoInput" class="cursor-pointer rounded-lg bg-slate-900/75 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur-xs transition hover:bg-slate-800">
+            사진 변경
+          </label>
+          <button id="toggleCameraBtn" type="button" class="rounded-lg bg-slate-900/75 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur-xs transition hover:bg-slate-800">
+            카메라 끄기
+          </button>
+        </div>
+
+        <input id="photoInput" type="file" accept="image/*" capture="environment" class="sr-only">
+      </div>
+
+      <!-- Primary Scan Button & 3-Stage Visual Proof -->
+      <div class="space-y-3 p-3.5">
+        <button id="scanBtn" type="button" class="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-base font-bold text-white shadow-xs transition hover:bg-teal-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60">
+          <svg id="scanSpinner" class="spinner hidden h-5 w-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" class="opacity-25"/>
+            <path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"/>
+          </svg>
+          <svg id="scanIcon" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2"/>
+            <path d="M17 3h2a2 2 0 0 1 2 2v2"/>
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2"/>
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2"/>
+            <line x1="7" y1="12" x2="17" y2="12"/>
+          </svg>
+          <span id="scanBtnText">자동 스캔하기</span>
+        </button>
+
+        <!-- 3-Stage Pipeline Proof (1. Detected LCD / 2. Deskewed LCD / 3. Isolated Digits) -->
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+          <div class="mb-2 flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-semibold text-slate-600">자동 추출 단계 확인</span>
+            <span id="ocrStatusText" class="truncate text-slate-500">대기 중</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <!-- Stage 1: Deskewed LCD -->
+            <div class="flex flex-col items-center rounded-lg border border-slate-200 bg-white p-1.5">
+              <div class="flex h-16 w-full items-center justify-center overflow-hidden rounded bg-slate-100">
+                <canvas id="lcdCropCanvas" class="hidden max-h-16 max-w-full h-auto"></canvas>
+                <span id="lcdCropPlaceholder" class="text-[10px] text-slate-400">LCD</span>
+              </div>
+              <span class="mt-1 text-[10px] font-medium text-slate-500">1. LCD 보정</span>
+            </div>
+
+            <!-- Stage 2: Main Digits Isolated (Binary Black on White) -->
+            <div class="col-span-2 flex flex-col items-center rounded-lg border border-slate-200 bg-white p-1.5">
+              <div class="flex h-16 w-full items-center justify-center overflow-hidden rounded bg-white">
+                <canvas id="digitsCanvas" class="hidden max-h-16 max-w-full h-auto"></canvas>
+                <span id="digitsPlaceholder" class="text-[10px] text-slate-400">메인 숫자만 분리되어 표시됩니다</span>
+              </div>
+              <span class="mt-1 text-[10px] font-medium text-slate-500">2. 메인 숫자 분리 (아이콘·날짜 제외)</span>
+            </div>
+          </div>
+
+          <!-- Dual Engine Readout Row -->
+          <div id="engineRow" class="mt-2 hidden flex-wrap items-center justify-between gap-1.5 border-t border-slate-200/80 pt-2 text-[11px]">
+            <div class="flex items-center gap-1.5">
+              <span class="rounded bg-teal-50 px-1.5 py-0.5 font-semibold text-teal-800 border border-teal-200" id="segReadout">7세그먼트: -</span>
+              <span class="text-[10px] text-slate-400" id="tiltReadout"></span>
+            </div>
+            <button id="useTessBtn" type="button" class="hidden rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100">
+              SSD: -
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Optional Fine-Tune -->
+        <details class="rounded-xl border border-slate-200 bg-white">
+          <summary class="flex cursor-pointer items-center justify-between px-3 py-2 text-xs font-semibold text-slate-600 select-none">
+            <span>인식 민감도 미세 조정 (선택)</span>
+            <svg class="chevron-icon h-4 w-4 text-slate-400 transition-transform duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </summary>
+          <div class="space-y-2.5 border-t border-slate-100 px-3 pb-3 pt-2.5 text-xs">
+            <label class="block space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-slate-600">적응형 임계값 오프셋 (기본 10.5)</span>
+                <span id="thresholdVal" class="font-mono font-semibold text-teal-700">10.5</span>
+              </div>
+              <input id="thresholdSlider" type="range" min="4" max="24" step="0.5" value="10.5" class="w-full">
+            </label>
+            <div class="flex items-center justify-between gap-2">
+              <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700">
+                <input id="runTesseractCheck" type="checkbox" checked class="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600">
+                <span>Tesseract.js (SSD/ENG) 병행 검증</span>
+              </label>
+              <button id="rescanBtn" type="button" class="text-xs font-semibold text-teal-700 hover:underline">
+                재분석
+              </button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Verification & Save Form -->
+    <section class="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="mb-2 flex items-center justify-between">
+        <label for="glucoseInput" class="text-xs font-bold uppercase tracking-wide text-slate-500">혈당 확인 및 저장</label>
+        <span id="verifyHint" class="hidden rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+          OCR 결과 · 기기와 대조 필수
+        </span>
+      </div>
+
+      <div class="mb-3 flex items-stretch gap-2">
+        <input
+          id="glucoseInput"
+          type="text"
+          inputmode="decimal"
+          placeholder="0"
+          autocomplete="off"
+          class="tabular-nums min-w-0 flex-1 rounded-xl border-2 border-slate-200 bg-slate-50 px-4 py-3 text-4xl font-bold text-slate-900 placeholder:text-slate-300 focus:border-teal-600 focus:bg-white focus:outline-none"
+        >
+        <div class="flex w-24 shrink-0 flex-col gap-1">
+          <button type="button" data-unit="mg/dL" class="unit-btn flex-1 rounded-lg border border-teal-700 bg-teal-700 text-xs font-bold text-white transition">
+            mg/dL
+          </button>
+          <button type="button" data-unit="mmol/L" class="unit-btn flex-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 transition hover:bg-slate-50">
+            mmol/L
+          </button>
+        </div>
+      </div>
+
+      <!-- Tags -->
+      <div class="mb-3">
+        <span class="mb-1.5 block text-xs font-medium text-slate-600">측정 시점</span>
+        <div id="tagGroup" class="flex flex-wrap gap-1.5">
+          <button type="button" data-tag="공복" class="tag-btn min-h-[34px] rounded-full border border-teal-700 bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 transition">공복</button>
+          <button type="button" data-tag="식전" class="tag-btn min-h-[34px] rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50">식전</button>
+          <button type="button" data-tag="식후 2시간" class="tag-btn min-h-[34px] rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50">식후 2시간</button>
+          <button type="button" data-tag="취침 전" class="tag-btn min-h-[34px] rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50">취침 전</button>
+          <button type="button" data-tag="기타" class="tag-btn min-h-[34px] rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50">기타</button>
+        </div>
+      </div>
+
+      <!-- Timestamp & Memo -->
+      <div class="mb-3.5 space-y-2.5">
+        <div class="flex items-center gap-2">
+          <input id="timestampInput" type="datetime-local" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none">
+          <button id="setNowBtn" type="button" class="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+            현재
+          </button>
+        </div>
+        <input id="memoInput" type="text" maxlength="100" placeholder="메모 (선택, 예: 현미밥 반 공기)" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none">
+      </div>
+
+      <button id="saveBtn" type="button" class="min-h-[46px] w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.99]">
+        저장
+      </button>
+    </section>
+
+    <!-- LocalStorage Log List -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold text-slate-900">기록 목록</h2>
+          <span id="recordCount" class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">0</span>
+        </div>
+        <button id="exportCsvBtn" type="button" class="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40">
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          CSV 내보내기
+        </button>
+      </div>
+
+      <div id="recordsList" class="space-y-2"></div>
+      <div id="emptyRecords" class="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
+        아직 저장된 혈당 기록이 없습니다
+      </div>
+    </section>
+
+    <!-- Subtle Safety Notice -->
+    <p class="mt-4 px-2 text-center text-[11px] leading-relaxed text-slate-400">
+      카메라 OCR 인식값은 저장 전 반드시 혈당계 화면과 직접 대조해 주세요. 본 앱은 의료기기가 아닌 개인 기록용 도구입니다.
+    </p>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 translate-y-4 rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-white opacity-0 shadow-lg transition-all duration-200"></div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'blood_sugar_ocr_records_v1';
+      const SSD_LANG_PATHS = [
+        'https://cdn.jsdelivr.net/gh/Shreeshrii/tessdata_ssd@master',
+        'https://raw.githubusercontent.com/Shreeshrii/tessdata_ssd/master'
+      ];
+
+      // State
+      let stream = null;
+      let activeSource = null; // 'camera' | 'photo' | null
+      let lastSourceCanvas = null; // Full original frame/photo canvas
+      let tesseractWorker = null;
+      let activeModel = null; // 'ssd' | 'eng' | null
+      let isScanning = false;
+      let isModelLoading = false;
+      let lastTessValue = '';
+      let selectedUnit = 'mg/dL';
+      let selectedTag = '공복';
+      let pendingDeleteId = null;
+      let deleteTimer = null;
+      let toastTimer = null;
+      let memoryRecords = [];
+
+      const el = {
+        modelBadge: document.getElementById('modelBadge'),
+        modelDot: document.getElementById('modelDot'),
+        modelLabel: document.getElementById('modelLabel'),
+        cameraVideo: document.getElementById('cameraVideo'),
+        detectedOverlayCanvas: document.getElementById('detectedOverlayCanvas'),
+        liveHint: document.getElementById('liveHint'),
+        emptyState: document.getElementById('emptyState'),
+        cameraErrorText: document.getElementById('cameraErrorText'),
+        activeControls: document.getElementById('activeControls'),
+        startCameraBtn: document.getElementById('startCameraBtn'),
+        toggleCameraBtn: document.getElementById('toggleCameraBtn'),
+        photoInput: document.getElementById('photoInput'),
+        scanBtn: document.getElementById('scanBtn'),
+        scanSpinner: document.getElementById('scanSpinner'),
+        scanIcon: document.getElementById('scanIcon'),
+        scanBtnText: document.getElementById('scanBtnText'),
+        ocrStatusText: document.getElementById('ocrStatusText'),
+        lcdCropCanvas: document.getElementById('lcdCropCanvas'),
+        lcdCropPlaceholder: document.getElementById('lcdCropPlaceholder'),
+        digitsCanvas: document.getElementById('digitsCanvas'),
+        digitsPlaceholder: document.getElementById('digitsPlaceholder'),
+        engineRow: document.getElementById('engineRow'),
+        segReadout: document.getElementById('segReadout'),
+        tiltReadout: document.getElementById('tiltReadout'),
+        useTessBtn: document.getElementById('useTessBtn'),
+        thresholdSlider: document.getElementById('thresholdSlider'),
+        thresholdVal: document.getElementById('thresholdVal'),
+        runTesseractCheck: document.getElementById('runTesseractCheck'),
+        rescanBtn: document.getElementById('rescanBtn'),
+        glucoseInput: document.getElementById('glucoseInput'),
+        verifyHint: document.getElementById('verifyHint'),
+        timestampInput: document.getElementById('timestampInput'),
+        setNowBtn: document.getElementById('setNowBtn'),
+        memoInput: document.getElementById('memoInput'),
+        saveBtn: document.getElementById('saveBtn'),
+        recordCount: document.getElementById('recordCount'),
+        exportCsvBtn: document.getElementById('exportCsvBtn'),
+        recordsList: document.getElementById('recordsList'),
+        emptyRecords: document.getElementById('emptyRecords'),
+        toast: document.getElementById('toast'),
+      };
+
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.remove('opacity-0', 'translate-y-4');
+        el.toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.add('opacity-0', 'translate-y-4');
+          el.toast.classList.remove('opacity-100', 'translate-y-0');
+        }, 2500);
+      }
+
+      function getNowLocalInputValue() {
+        const d = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function formatDisplayTime(val) {
+        if (!val) return '-';
+        const d = new Date(val);
+        if (Number.isNaN(d.getTime())) return val;
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function loadRecords() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return memoryRecords;
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return memoryRecords;
+        }
+      }
+
+      function saveRecords(records) {
+        memoryRecords = records;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+        } catch {
+          // Graceful in-memory fallback
+        }
+      }
+
+      function setModelBadge(state, text) {
+        el.modelBadge.className = 'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-xs';
+        if (state === 'ssd') {
+          el.modelBadge.classList.add('border-emerald-200', 'bg-emerald-50', 'text-emerald-800');
+          el.modelDot.className = 'h-1.5 w-1.5 rounded-full bg-emerald-500';
+          el.modelLabel.textContent = text || '7세그먼트 + SSD 모델';
+        } else if (state === 'eng') {
+          el.modelBadge.classList.add('border-amber-200', 'bg-amber-50', 'text-amber-800');
+          el.modelDot.className = 'h-1.5 w-1.5 rounded-full bg-amber-500';
+          el.modelLabel.textContent = text || '7세그먼트 + ENG 폴백';
+        } else if (state === 'loading') {
+          el.modelBadge.classList.add('border-slate-200', 'bg-slate-50', 'text-slate-600');
+          el.modelDot.className = 'h-1.5 w-1.5 rounded-full bg-teal-500 animate-pulse';
+          el.modelLabel.textContent = text || 'SSD 로딩 중…';
+        } else {
+          el.modelBadge.classList.add('border-slate-200', 'bg-white', 'text-slate-600');
+          el.modelDot.className = 'h-1.5 w-1.5 rounded-full bg-teal-500';
+          el.modelLabel.textContent = text || '자동 7세그먼트 + SSD';
+        }
+      }
+
+      // ============================================================
+      // VERIFIED 4/4 AUTO LCD -> DESKEW -> MAIN-DIGIT -> 7-SEG ENGINE
+      // (Ported 1:1 from Python script verified on 9915/9914/9913/9912)
+      // ============================================================
+
+      function medianOf(arr) {
+        if (!arr.length) return 128;
+        const copy = Float32Array.from(arr);
+        copy.sort();
+        return copy[copy.length >> 1];
+      }
+
+      // Step 1: Multi-threshold Auto LCD Screen Localization + PCA Tilt Angle
+      function findLcdRegion(srcCanvas) {
+        const W = srcCanvas.width;
+        const H = srcCanvas.height;
+        const scale = Math.min(1.0, 240.0 / Math.max(H, W));
+        const sw = Math.max(32, Math.round(W * scale));
+        const sh = Math.max(32, Math.round(H * scale));
+
+        const small = document.createElement('canvas');
+        small.width = sw;
+        small.height = sh;
+        const sCtx = small.getContext('2d', { willReadFrequently: true });
+        sCtx.drawImage(srcCanvas, 0, 0, sw, sh);
+        const px = sCtx.getImageData(0, 0, sw, sh).data;
+
+        const n = sw * sh;
+        const lum = new Float32Array(n);
+        const sat = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const p = i * 4;
+          const r = px[p], g = px[p + 1], b = px[p + 2];
+          lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+          const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+          const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+          sat[i] = mx - mn;
+        }
+
+        const imgArea = sw * sh;
+        const cx0 = sw / 2.0;
+        const cy0 = sh / 2.0;
+        const thresholds = [[65, 165], [50, 165], [50, 180], [40, 195]];
+        let best = null;
+        let bestScore = -1e9;
+
+        const qx = new Int32Array(n);
+        const qy = new Int32Array(n);
+        const visited = new Uint8Array(n);
+        const ptsX = new Float32Array(n);
+        const ptsY = new Float32Array(n);
+
+        for (const [thrMin, thrMax] of thresholds) {
+          visited.fill(0);
+          for (let y = 0; y < sh; y++) {
+            for (let x = 0; x < sw; x++) {
+              const startIdx = y * sw + x;
+              if (visited[startIdx]) continue;
+              if (!(sat[startIdx] <= 48 && lum[startIdx] >= thrMin && lum[startIdx] <= thrMax)) continue;
+
+              let head = 0, tail = 0;
+              qx[tail] = x; qy[tail] = y; tail++;
+              visited[startIdx] = 1;
+
+              let minx = x, maxx = x, miny = y, maxy = y;
+              let touches = 0;
+              let area = 0;
+              let sumX = 0, sumY = 0;
+
+              while (head < tail) {
+                const cx = qx[head];
+                const cy = qy[head];
+                head++;
+                ptsX[area] = cx;
+                ptsY[area] = cy;
+                area++;
+                sumX += cx;
+                sumY += cy;
+                if (cx < minx) minx = cx;
+                if (cx > maxx) maxx = cx;
+                if (cy < miny) miny = cy;
+                if (cy > maxy) maxy = cy;
+                if (cx <= 1 || cy <= 1 || cx >= sw - 2 || cy >= sh - 2) touches++;
+
+                if (cx + 1 < sw) {
+                  const ni = cy * sw + (cx + 1);
+                  if (!visited[ni] && sat[ni] <= 48 && lum[ni] >= thrMin && lum[ni] <= thrMax) {
+                    visited[ni] = 1; qx[tail] = cx + 1; qy[tail] = cy; tail++;
+                  }
+                }
+                if (cx - 1 >= 0) {
+                  const ni = cy * sw + (cx - 1);
+                  if (!visited[ni] && sat[ni] <= 48 && lum[ni] >= thrMin && lum[ni] <= thrMax) {
+                    visited[ni] = 1; qx[tail] = cx - 1; qy[tail] = cy; tail++;
+                  }
+                }
+                if (cy + 1 < sh) {
+                  const ni = (cy + 1) * sw + cx;
+                  if (!visited[ni] && sat[ni] <= 48 && lum[ni] >= thrMin && lum[ni] <= thrMax) {
+                    visited[ni] = 1; qx[tail] = cx; qy[tail] = cy + 1; tail++;
+                  }
+                }
+                if (cy - 1 >= 0) {
+                  const ni = (cy - 1) * sw + cx;
+                  if (!visited[ni] && sat[ni] <= 48 && lum[ni] >= thrMin && lum[ni] <= thrMax) {
+                    visited[ni] = 1; qx[tail] = cx; qy[tail] = cy - 1; tail++;
+                  }
+                }
+              }
+
+              if (area < imgArea * 0.03 || area > imgArea * 0.45 || touches > 8) continue;
+              const bw = maxx - minx + 1;
+              const bh = maxy - miny + 1;
+              const fill = area / (bw * bh);
+              const aspect = bw / bh;
+              if (fill < 0.55 || aspect < 0.50 || aspect > 1.50) continue;
+
+              const mx = sumX / area;
+              const my = sumY / area;
+              const dist = Math.hypot((mx - cx0) / sw, (my - cy0) / sh);
+
+              // Sub-bbox median luminance & internal dark digit fraction
+              const subArr = [];
+              for (let ry = miny; ry <= maxy; ry++) {
+                const row = ry * sw;
+                for (let rx = minx; rx <= maxx; rx++) subArr.push(lum[row + rx]);
+              }
+              const p50 = medianOf(subArr);
+              let darkCount = 0;
+              for (let k = 0; k < subArr.length; k++) if (subArr[k] < p50 - 20) darkCount++;
+              const darkFrac = darkCount / subArr.length;
+
+              // Outer bezel ring contrast
+              const oy0 = Math.max(0, miny - 4);
+              const oy1 = Math.min(sh - 1, maxy + 4);
+              const ox0 = Math.max(0, minx - 4);
+              const ox1 = Math.min(sw - 1, maxx + 4);
+              let ringSum = 0, ringCnt = 0;
+              for (let ry = oy0; ry <= oy1; ry++) {
+                for (let rx = ox0; rx <= ox1; rx++) {
+                  if (ry < miny || ry > maxy || rx < minx || rx > maxx) {
+                    ringSum += lum[ry * sw + rx];
+                    ringCnt++;
+                  }
+                }
+              }
+              const bezelDiff = ringCnt ? Math.abs((ringSum / ringCnt) - p50) / 80.0 : 0.0;
+
+              // PCA orientation angle (central second moments)
+              let mu20 = 0, mu02 = 0, mu11 = 0;
+              for (let k = 0; k < area; k++) {
+                const dx = ptsX[k] - mx;
+                const dy = ptsY[k] - my;
+                mu20 += dx * dx;
+                mu02 += dy * dy;
+                mu11 += dx * dy;
+              }
+              const theta = 0.5 * Math.atan2(2 * mu11, mu20 - mu02);
+              const deg = theta * (180 / Math.PI);
+              let tiltDeg = deg > 0 ? (deg - 90.0) : (deg + 90.0);
+              if (Math.abs(tiltDeg) > 35) tiltDeg = 0.0;
+
+              const score =
+                Math.min(1.0, area / (imgArea * 0.14)) * 0.40 +
+                fill * 0.40 +
+                Math.min(1.0, darkFrac / 0.10) * 0.45 +
+                Math.min(0.25, bezelDiff * 0.25) -
+                dist * 0.45 -
+                touches / 20.0;
+
+              if (score > bestScore) {
+                bestScore = score;
+                best = {
+                  bbox: [minx / scale, miny / scale, maxx / scale, maxy / scale],
+                  center: [mx / scale, my / scale],
+                  size: [bw / scale, bh / scale],
+                  tiltDeg,
+                  score,
+                };
+              }
+            }
+          }
+        }
+        return best;
+      }
+
+      // Draw auto-detected LCD box on original photo canvas
+      function renderDetectedOverlay(srcCanvas, lcd) {
+        const oc = el.detectedOverlayCanvas;
+        oc.width = srcCanvas.width;
+        oc.height = srcCanvas.height;
+        const ctx = oc.getContext('2d');
+        ctx.drawImage(srcCanvas, 0, 0);
+
+        if (lcd) {
+          const [cx, cy] = lcd.center;
+          const [bw, bh] = lcd.size;
+          ctx.save();
+          ctx.translate(cx, cy);
+          // Match PIL CCW(+tiltDeg) -> Canvas CW(-tiltDeg)
+          ctx.rotate(lcd.tiltDeg * Math.PI / 180);
+          ctx.strokeStyle = '#2dd4bf';
+          ctx.lineWidth = Math.max(3, Math.round(Math.max(srcCanvas.width, srcCanvas.height) / 140));
+          ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+          ctx.restore();
+        }
+      }
+
+      // Step 2: Crop & Deskew LCD using PCA angle
+      // NOTE: PIL rotates CCW by +tiltDeg; Canvas rotates CW, so use -tiltDeg!
+      function cropAndDeskewLcd(srcCanvas, lcd) {
+        const [cx, cy] = lcd.center;
+        const [bw, bh] = lcd.size;
+        const cw = Math.max(32, Math.round(bw * 0.94));
+        const ch = Math.max(32, Math.round(bh * 0.92));
+
+        const out = document.createElement('canvas');
+        out.width = cw;
+        out.height = ch;
+        const ctx = out.getContext('2d');
+        ctx.translate(cw / 2, ch / 2);
+        ctx.rotate(-lcd.tiltDeg * Math.PI / 180);
+        ctx.drawImage(srcCanvas, -cx, -cy);
+        return out;
+      }
+
+      // Clear dark bezel pixels connected to outer crop edges
+      function clearBorderDark(bin, w, h) {
+        const out = new Uint8Array(bin);
+        const qx = new Int32Array(w * h);
+        const qy = new Int32Array(w * h);
+        let head = 0, tail = 0;
+
+        for (let x = 0; x < w; x++) {
+          if (out[x]) { out[x] = 0; qx[tail] = x; qy[tail] = 0; tail++; }
+          const bi = (h - 1) * w + x;
+          if (out[bi]) { out[bi] = 0; qx[tail] = x; qy[tail] = h - 1; tail++; }
+        }
+        for (let y = 0; y < h; y++) {
+          const li = y * w;
+          if (out[li]) { out[li] = 0; qx[tail] = 0; qy[tail] = y; tail++; }
+          const ri = y * w + (w - 1);
+          if (out[ri]) { out[ri] = 0; qx[tail] = w - 1; qy[tail] = y; tail++; }
+        }
+
+        while (head < tail) {
+          const px = qx[head];
+          const py = qy[head];
+          head++;
+          if (px + 1 < w) { const i = py * w + px + 1; if (out[i]) { out[i] = 0; qx[tail] = px + 1; qy[tail] = py; tail++; } }
+          if (px - 1 >= 0) { const i = py * w + px - 1; if (out[i]) { out[i] = 0; qx[tail] = px - 1; qy[tail] = py; tail++; } }
+          if (py + 1 < h) { const i = (py + 1) * w + px; if (out[i]) { out[i] = 0; qx[tail] = px; qy[tail] = py + 1; tail++; } }
+          if (py - 1 >= 0) { const i = (py - 1) * w + px; if (out[i]) { out[i] = 0; qx[tail] = px; qy[tail] = py - 1; tail++; } }
+        }
+        return out;
+      }
+
+      // Step 3: Adaptive glare-resilient binarization (integral image)
+      function binarizeLcd(cropCanvas, offset) {
+        const w = cropCanvas.width;
+        const h = cropCanvas.height;
+        const px = cropCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+        const n = w * h;
+        const lum = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const p = i * 4;
+          lum[i] = 0.299 * px[p] + 0.587 * px[p + 1] + 0.114 * px[p + 2];
+        }
+        const p50 = medianOf(lum);
+        const glareThr = Math.min(210.0, p50 + 50.0);
+        const glareMask = new Uint8Array(n);
+        const lumClean = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          if (lum[i] > glareThr) {
+            glareMask[i] = 1;
+            lumClean[i] = p50;
+          } else {
+            lumClean[i] = lum[i];
+          }
+        }
+
+        const r = Math.max(14, Math.floor(Math.min(w, h) * 0.20));
+        const stride = w + 1;
+        const integral = new Float64Array(stride * (h + 1));
+        for (let y = 0; y < h; y++) {
+          let rowSum = 0;
+          const rowIdx = y * w;
+          const intRow = (y + 1) * stride;
+          const prevRow = y * stride;
+          for (let x = 0; x < w; x++) {
+            rowSum += lumClean[rowIdx + x];
+            integral[intRow + x + 1] = integral[prevRow + x + 1] + rowSum;
+          }
+        }
+
+        const bin = new Uint8Array(n);
+        for (let y = 0; y < h; y++) {
+          const y0 = Math.max(0, y - r);
+          const y1 = Math.min(h - 1, y + r);
+          const rowIdx = y * w;
+          for (let x = 0; x < w; x++) {
+            const x0 = Math.max(0, x - r);
+            const x1 = Math.min(w - 1, x + r);
+            const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+            const s =
+              integral[(y1 + 1) * stride + (x1 + 1)] -
+              integral[y0 * stride + (x1 + 1)] -
+              integral[(y1 + 1) * stride + x0] +
+              integral[y0 * stride + x0];
+            const localMean = s / area;
+            const i = rowIdx + x;
+            bin[i] = (lum[i] < localMean - offset && !glareMask[i]) ? 1 : 0;
+          }
+        }
+        return { bin: clearBorderDark(bin, w, h), w, h };
+      }
+
+      // Morphological closing (ry, rx)
+      function morphClose(bin, w, h, ry, rx) {
+        const d = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) {
+          const y0 = Math.max(0, y - ry), y1 = Math.min(h - 1, y + ry);
+          for (let x = 0; x < w; x++) {
+            const x0 = Math.max(0, x - rx), x1 = Math.min(w - 1, x + rx);
+            let hit = 0;
+            for (let ny = y0; ny <= y1 && !hit; ny++) {
+              const row = ny * w;
+              for (let nx = x0; nx <= x1; nx++) if (bin[row + nx]) { hit = 1; break; }
+            }
+            d[y * w + x] = hit;
+          }
+        }
+        const e = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) {
+          const y0 = Math.max(0, y - ry), y1 = Math.min(h - 1, y + ry);
+          for (let x = 0; x < w; x++) {
+            const x0 = Math.max(0, x - rx), x1 = Math.min(w - 1, x + rx);
+            let all = 1;
+            for (let ny = y0; ny <= y1 && all; ny++) {
+              const row = ny * w;
+              for (let nx = x0; nx <= x1; nx++) if (!d[row + nx]) { all = 0; break; }
+            }
+            e[y * w + x] = all;
+          }
+        }
+        return e;
+      }
+
+      // Step 4: Main-Digit Band Isolation (ignores top icons & bottom mg/dL + date/time row)
+      function isolateMainDigits(bin, w, h) {
+        const vclosed = morphClose(bin, w, h, Math.max(3, Math.floor(h / 50)), 1);
+        const yMin = Math.floor(h * 0.14);
+        const yMax = Math.floor(h * 0.72);
+        const visited = new Uint8Array(w * h);
+        const qx = new Int32Array(w * h);
+        const qy = new Int32Array(w * h);
+        const comps = [];
+
+        for (let y = yMin; y < yMax; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = y * w + x;
+            if (!vclosed[idx] || visited[idx]) continue;
+            let head = 0, tail = 0;
+            qx[tail] = x; qy[tail] = y; tail++;
+            visited[idx] = 1;
+            let area = 0, minx = x, maxx = x, miny = y, maxy = y;
+
+            while (head < tail) {
+              const px = qx[head], py = qy[head]; head++; area++;
+              if (px < minx) minx = px;
+              if (px > maxx) maxx = px;
+              if (py < miny) miny = py;
+              if (py > maxy) maxy = py;
+              if (px + 1 < w) { const i = py * w + px + 1; if (vclosed[i] && !visited[i]) { visited[i] = 1; qx[tail] = px + 1; qy[tail] = py; tail++; } }
+              if (px - 1 >= 0) { const i = py * w + px - 1; if (vclosed[i] && !visited[i]) { visited[i] = 1; qx[tail] = px - 1; qy[tail] = py; tail++; } }
+              if (py + 1 < yMax) { const i = (py + 1) * w + px; if (vclosed[i] && !visited[i]) { visited[i] = 1; qx[tail] = px; qy[tail] = py + 1; tail++; } }
+              if (py - 1 >= yMin) { const i = (py - 1) * w + px; if (vclosed[i] && !visited[i]) { visited[i] = 1; qx[tail] = px; qy[tail] = py - 1; tail++; } }
+            }
+
+            const bw = maxx - minx + 1;
+            const bh = maxy - miny + 1;
+            if (area < 25 || bw > w * 0.90 || (bw <= 3 && bh > h * 0.4) || bh < h * 0.16) continue;
+            if ((minx <= 3 || maxx >= w - 4) && bw < w * 0.08 && bh > h * 0.25) continue;
+            comps.push({ x0: minx, y0: miny, x1: maxx, y1: maxy, w: bw, h: bh, area, cy: (miny + maxy) / 2.0 });
+          }
+        }
+        if (!comps.length) return null;
+
+        let maxH = 0;
+        for (const c of comps) if (c.h > maxH) maxH = c.h;
+        const tall = comps.filter(c => c.h >= maxH * 0.40);
+        tall.sort((a, b) => a.cy - b.cy);
+        const totalA = tall.reduce((s, c) => s + c.area, 0);
+        let acc = 0, wMedCy = tall[0].cy;
+        for (const c of tall) {
+          acc += c.area;
+          if (acc >= totalA / 2.0) { wMedCy = c.cy; break; }
+        }
+        const band = tall.filter(c => Math.abs(c.cy - wMedCy) <= maxH * 0.50 && c.y1 > wMedCy - 0.10 * maxH);
+        let dy0 = Math.max(0, Math.min(...band.map(c => c.y0)));
+        let dy1 = Math.min(h - 1, Math.max(...band.map(c => c.y1)));
+
+        // Expand horizontally across FULL LCD width inside [dy0..dy1] so glare-clipped digits (9914's 7) are never clipped
+        const sh = dy1 - dy0 + 1;
+        const rowThr = Math.max(4, Math.floor(w * 0.08));
+        const runs = [];
+        let inR = false, rs = 0, gap = 0;
+        for (let ry = 0; ry < sh; ry++) {
+          let rowSum = 0;
+          const off = (dy0 + ry) * w;
+          for (let x = 0; x < w; x++) rowSum += bin[off + x];
+          if (rowSum >= rowThr) {
+            if (!inR) { inR = true; rs = ry; }
+            gap = 0;
+          } else if (inR) {
+            gap++;
+            if (gap > Math.max(3, Math.floor(sh / 24))) {
+              runs.push([rs, ry - gap]);
+              inR = false;
+            }
+          }
+        }
+        if (inR) runs.push([rs, sh - 1]);
+        if (runs.length) {
+          let bestRun = runs[0];
+          for (const r of runs) if (r[1] - r[0] > bestRun[1] - bestRun[0]) bestRun = r;
+          dy1 = dy0 + bestRun[1];
+          dy0 = dy0 + bestRun[0];
+        }
+        return [0, dy0, w - 1, dy1];
+      }
+
+      // Step 5: Shear (italic slant) correction via vertical projection variance
+      function deskewShear(bandBin, w, h) {
+        let bestSh = 0.0;
+        let bestVar = -1.0;
+        for (let shI = -14; shI <= 14; shI++) {
+          const sh = shI * 0.02;
+          const pad = Math.ceil(Math.abs(sh) * h / 2.0) + 2;
+          const colsLen = w + pad * 2;
+          const cols = new Float32Array(colsLen);
+          for (let y = 0; y < h; y++) {
+            const dx = Math.round((y - h / 2.0) * sh) + pad;
+            const row = y * w;
+            for (let x = 0; x < w; x++) cols[dx + x] += bandBin[row + x];
+          }
+          let mean = 0;
+          for (let x = 0; x < colsLen; x++) mean += cols[x];
+          mean /= colsLen;
+          let v = 0;
+          for (let x = 0; x < colsLen; x++) {
+            const d = cols[x] - mean;
+            v += d * d;
+          }
+          if (v > bestVar) { bestVar = v; bestSh = sh; }
+        }
+
+        const pad = Math.ceil(Math.abs(bestSh) * h / 2.0) + 2;
+        const nw = w + pad * 2;
+        const tmp = new Uint8Array(nw * h);
+        for (let y = 0; y < h; y++) {
+          const dx = Math.round((y - h / 2.0) * bestSh) + pad;
+          const sRow = y * w;
+          const dRow = y * nw;
+          for (let x = 0; x < w; x++) tmp[dRow + dx + x] = bandBin[sRow + x];
+        }
+
+        let firstCol = -1, lastCol = -1;
+        for (let x = 0; x < nw; x++) {
+          let sum = 0;
+          for (let y = 0; y < h; y++) sum += tmp[y * nw + x];
+          if (sum > 0) {
+            if (firstCol === -1) firstCol = x;
+            lastCol = x;
+          }
+        }
+        if (firstCol === -1) return { bin: tmp, w: nw, h, shear: bestSh };
+        const tw = lastCol - firstCol + 1;
+        const out = new Uint8Array(tw * h);
+        for (let y = 0; y < h; y++) {
+          const sOff = y * nw + firstCol;
+          const dOff = y * tw;
+          for (let x = 0; x < tw; x++) out[dOff + x] = tmp[sOff + x];
+        }
+        return { bin: out, w: tw, h, shear: bestSh };
+      }
+
+      // Step 6: Split individual digits (with glare-clipped top digit support & merged-digit valley split)
+      function splitDigits(bin, w, h) {
+        const colSum = new Int32Array(w);
+        for (let y = 0; y < h; y++) {
+          const row = y * w;
+          for (let x = 0; x < w; x++) colSum[x] += bin[row + x];
+        }
+        const thr = Math.max(1, Math.floor(h * 0.05));
+        const rawSegs = [];
+        let inS = false, st = 0;
+        for (let x = 0; x < w; x++) {
+          if (colSum[x] >= thr && !inS) { inS = true; st = x; }
+          else if (colSum[x] < thr && inS) {
+            inS = false;
+            if (x - st >= 4) rawSegs.push([st, x - 1]);
+          }
+        }
+        if (inS && w - st >= 4) rawSegs.push([st, w - 1]);
+
+        const segs = [];
+        for (const [x0, x1] of rawSegs) {
+          let y0 = -1, y1 = -1, mass = 0;
+          for (let y = 0; y < h; y++) {
+            let rs = 0;
+            const row = y * w;
+            for (let x = x0; x <= x1; x++) rs += bin[row + x];
+            if (rs > 0) {
+              if (y0 === -1) y0 = y;
+              y1 = y;
+              mass += rs;
+            }
+          }
+          if (y0 === -1) continue;
+          const sh = y1 - y0 + 1;
+          const sw = x1 - x0 + 1;
+          if (mass < Math.max(250, h * 3.0)) continue;
+          const isGlareTop = y0 < h * 0.25 && sh >= h * 0.35 && sw >= h * 0.25;
+          if (!(sh >= h * 0.62 || isGlareTop)) continue;
+
+          if (sw / Math.max(1, sh) > 0.62 && sh >= h * 0.55) {
+            const midLo = Math.floor(sw * 0.32);
+            const midHi = Math.floor(sw * 0.68);
+            let minVal = 1e9, splitRel = midLo;
+            for (let rx = midLo; rx < midHi; rx++) {
+              const v = colSum[x0 + rx];
+              if (v < minVal) { minVal = v; splitRel = rx; }
+            }
+            segs.push([x0, x0 + splitRel - 1]);
+            segs.push([x0 + splitRel + 1, x1]);
+          } else {
+            segs.push([x0, x1]);
+          }
+        }
+        return segs;
+      }
+
+      // Step 7: 7-Segment Zone Classifier
+      function sampleZone(bin, bw, bh, yStart, yEnd, x0f, y0f, x1f, y1f) {
+        const h = yEnd - yStart + 1;
+        const x0 = Math.max(0, Math.round(x0f * bw));
+        const x1 = Math.min(bw, Math.round(x1f * bw));
+        const y0 = Math.max(0, Math.round(y0f * h));
+        const y1 = Math.min(h, Math.round(y1f * h));
+        if (x1 <= x0 || y1 <= y0) return 0.0;
+        let sum = 0, cnt = 0;
+        for (let y = y0; y < y1; y++) {
+          const row = (yStart + y) * bw;
+          for (let x = x0; x < x1; x++) {
+            sum += bin[row + x];
+            cnt++;
+          }
+        }
+        return cnt ? sum / cnt : 0.0;
+      }
+
+      const SEG_TEMPLATES = [
+        ['0', [1, 1, 1, 1, 1, 1, 0]],
+        ['2', [1, 1, 0, 1, 1, 0, 1]],
+        ['3', [1, 1, 1, 1, 0, 0, 1]],
+        ['4', [0, 1, 1, 0, 0, 1, 1]],
+        ['5', [1, 0, 1, 1, 0, 1, 1]],
+        ['6', [1, 0, 1, 1, 1, 1, 1]],
+        ['7', [1, 1, 1, 0, 0, 0, 0]],
+        ['7', [1, 1, 1, 0, 0, 1, 0]],
+        ['8', [1, 1, 1, 1, 1, 1, 1]],
+        ['9', [1, 1, 1, 1, 0, 1, 1]],
+      ];
+
+      function classify7SegDigit(fullBin, fullW, fullH, sx0, sx1) {
+        const bw = sx1 - sx0 + 1;
+        const d = new Uint8Array(bw * fullH);
+        let y0 = -1, y1 = -1;
+        for (let y = 0; y < fullH; y++) {
+          const sRow = y * fullW;
+          const dRow = y * bw;
+          let rs = 0;
+          for (let x = 0; x < bw; x++) {
+            const v = fullBin[sRow + sx0 + x];
+            d[dRow + x] = v;
+            rs += v;
+          }
+          if (rs > 0) {
+            if (y0 === -1) y0 = y;
+            y1 = y;
+          }
+        }
+        if (y0 === -1) return { ch: '?', conf: 0 };
+        const segH = y1 - y0 + 1;
+        if (bw / Math.max(1, segH) < 0.27) return { ch: '1', conf: 0.98 };
+
+        const ys = segH >= fullH * 0.68 ? y0 : 0;
+        const ye = segH >= fullH * 0.68 ? y1 : fullH - 1;
+        const vals = [
+          sampleZone(d, bw, fullH, ys, ye, 0.20, 0.00, 0.80, 0.16), // a
+          sampleZone(d, bw, fullH, ys, ye, 0.68, 0.08, 1.00, 0.48), // b
+          sampleZone(d, bw, fullH, ys, ye, 0.68, 0.52, 1.00, 0.92), // c
+          sampleZone(d, bw, fullH, ys, ye, 0.20, 0.84, 0.80, 1.00), // d
+          sampleZone(d, bw, fullH, ys, ye, 0.00, 0.52, 0.32, 0.92), // e
+          sampleZone(d, bw, fullH, ys, ye, 0.00, 0.08, 0.32, 0.48), // f
+          sampleZone(d, bw, fullH, ys, ye, 0.20, 0.41, 0.80, 0.59), // g
+        ];
+        let maxV = 0;
+        for (const v of vals) if (v > maxV) maxV = v;
+        if (maxV <= 0) maxV = 1.0;
+
+        let bestCh = '?', bestDist = 999.0;
+        for (const [ch, pat] of SEG_TEMPLATES) {
+          let dist = 0;
+          for (let i = 0; i < 7; i++) {
+            const nv = Math.min(1.0, vals[i] / Math.max(0.32, maxV * 0.80));
+            const diff = nv - pat[i];
+            dist += diff * diff;
+          }
+          if (dist < bestDist) { bestDist = dist; bestCh = ch; }
+        }
+        return { ch: bestCh, conf: Math.max(0, 1.0 - bestDist / 4.0) };
+      }
+
+      // Render crisp black-on-white digits canvas with quiet-zone padding (for display & Tesseract.js)
+      function renderDigitsCanvas(bin, w, h) {
+        const scale = 2;
+        const pad = 20;
+        const out = el.digitsCanvas;
+        out.width = w * scale + pad * 2;
+        out.height = h * scale + pad * 2;
+        const ctx = out.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, out.width, out.height);
+
+        const tmp = document.createElement('canvas');
+        tmp.width = w;
+        tmp.height = h;
+        const tCtx = tmp.getContext('2d');
+        const img = tCtx.createImageData(w, h);
+        for (let i = 0; i < w * h; i++) {
+          const v = bin[i] ? 0 : 255;
+          const p = i * 4;
+          img.data[p] = v;
+          img.data[p + 1] = v;
+          img.data[p + 2] = v;
+          img.data[p + 3] = 255;
+        }
+        tCtx.putImageData(img, 0, 0);
+
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(tmp, pad, pad, w * scale, h * scale);
+        out.classList.remove('hidden');
+        el.digitsPlaceholder.classList.add('hidden');
+        return out;
+      }
+
+      // Tesseract.js lazy loader (SSD -> ENG fallback)
+      async function ensureTesseractWorker() {
+        if (tesseractWorker && activeModel) return tesseractWorker;
+        if (isModelLoading || typeof window.Tesseract === 'undefined') return null;
+        isModelLoading = true;
+        setModelBadge('loading', 'SSD 모델 로딩…');
+        try {
+          for (const langPath of SSD_LANG_PATHS) {
+            try {
+              const worker = await window.Tesseract.createWorker('ssd', 1, {
+                langPath,
+                gzip: false,
+              });
+              tesseractWorker = worker;
+              activeModel = 'ssd';
+              setModelBadge('ssd', '7세그먼트 + SSD 모델');
+              return worker;
+            } catch (e) {
+              console.warn('SSD load failed:', langPath, e);
+            }
+          }
+          setModelBadge('loading', 'ENG 폴백 로딩…');
+          const worker = await window.Tesseract.createWorker('eng', 1);
+          tesseractWorker = worker;
+          activeModel = 'eng';
+          setModelBadge('eng', '7세그먼트 + ENG 폴백');
+          return worker;
+        } catch (err) {
+          console.warn('Tesseract load failed:', err);
+          setModelBadge('idle', '7세그먼트 전용 (오프라인)');
+          return null;
+        } finally {
+          isModelLoading = false;
+        }
+      }
+
+      function parseDigits(raw) {
+        if (!raw) return '';
+        const cleaned = raw.replace(/\s+/g, '').replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/[^0-9]/g, '');
+        return cleaned;
+      }
+
+      // Main Auto-Scan Pipeline
+      async function runAutoPipeline(srcCanvas) {
+        if (!srcCanvas || isScanning) return;
+        isScanning = true;
+        el.scanBtn.disabled = true;
+        el.scanIcon.classList.add('hidden');
+        el.scanSpinner.classList.remove('hidden');
+        el.scanBtnText.textContent = 'LCD 분석 중…';
+        el.ocrStatusText.textContent = 'LCD 화면 자동 탐지 중…';
+        el.useTessBtn.classList.add('hidden');
+        lastTessValue = '';
+
+        try {
+          // 1. Auto-detect LCD screen
+          const lcd = findLcdRegion(srcCanvas);
+          renderDetectedOverlay(srcCanvas, lcd);
+          el.cameraVideo.classList.add('hidden');
+          el.liveHint.classList.add('hidden');
+          el.detectedOverlayCanvas.classList.remove('hidden');
+          el.emptyState.classList.add('hidden');
+          el.activeControls.classList.remove('hidden');
+          el.toggleCameraBtn.textContent = activeSource === 'camera' ? '카메라 재시작' : '카메라 켜기';
+
+          if (!lcd) {
+            el.ocrStatusText.textContent = 'LCD 영역을 찾지 못했습니다 — 사진을 가까이 찍어주세요';
+            showToast('LCD 화면을 자동으로 찾지 못했습니다');
+            return;
+          }
+
+          // 2. Deskew & Crop LCD
+          const lcdCrop = cropAndDeskewLcd(srcCanvas, lcd);
+          el.lcdCropCanvas.width = lcdCrop.width;
+          el.lcdCropCanvas.height = lcdCrop.height;
+          el.lcdCropCanvas.getContext('2d').drawImage(lcdCrop, 0, 0);
+          el.lcdCropCanvas.classList.remove('hidden');
+          el.lcdCropPlaceholder.classList.add('hidden');
+
+          // 3. Adaptive glare-resilient binarization
+          const offset = parseFloat(el.thresholdSlider.value) || 10.5;
+          const { bin, w, h } = binarizeLcd(lcdCrop, offset);
+
+          // 4. Main-digit band isolation
+          const band = isolateMainDigits(bin, w, h);
+          if (!band) {
+            el.ocrStatusText.textContent = '메인 숫자를 분리하지 못했습니다';
+            showToast('메인 숫자 영역을 찾지 못했습니다');
+            return;
+          }
+          const [bx0, by0, bx1, by1] = band;
+          const bw = bx1 - bx0 + 1;
+          const bh = by1 - by0 + 1;
+          const bandBin = new Uint8Array(bw * bh);
+          for (let y = 0; y < bh; y++) {
+            const sRow = (by0 + y) * w + bx0;
+            const dRow = y * bw;
+            for (let x = 0; x < bw; x++) bandBin[dRow + x] = bin[sRow + x];
+          }
+
+          // 5. Shear correction (slant)
+          const deskewed = deskewShear(bandBin, bw, bh);
+
+          // 6. Render exact isolated monochrome digits for visual proof + Tesseract
+          const digitsCanvas = renderDigitsCanvas(deskewed.bin, deskewed.w, deskewed.h);
+
+          // 7. Verified 7-Segment Recognition
+          const segs = splitDigits(deskewed.bin, deskewed.w, deskewed.h);
+          let segStr = '';
+          const confs = [];
+          for (const [sx0, sx1] of segs) {
+            const res = classify7SegDigit(deskewed.bin, deskewed.w, deskewed.h, sx0, sx1);
+            segStr += res.ch;
+            confs.push(res.conf);
+          }
+
+          el.engineRow.classList.remove('hidden');
+          el.engineRow.classList.add('flex');
+          el.segReadout.textContent = `7세그먼트: ${segStr || '-'}`;
+          el.tiltReadout.textContent = `기울기 ${lcd.tiltDeg >= 0 ? '+' : ''}${lcd.tiltDeg.toFixed(1)}°`;
+
+          if (segStr) {
+            el.glucoseInput.value = segStr;
+            el.verifyHint.classList.remove('hidden');
+            el.verifyHint.textContent = '자동 OCR 결과 · 기기와 대조 필수';
+            el.verifyHint.className = 'rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700';
+            const avgConf = confs.length ? Math.round((confs.reduce((a, b) => a + b, 0) / confs.length) * 100) : 0;
+            el.ocrStatusText.textContent = `추출 완료 (${avgConf}%) — 확인 후 저장`;
+            showToast(`인식 완료: ${segStr} (기기와 대조해 주세요)`);
+          } else {
+            el.ocrStatusText.textContent = '숫자 분리 실패 — 민감도 조정 필요';
+          }
+
+          // 8. Optional Tesseract.js cross-check on the isolated digits image
+          if (el.runTesseractCheck.checked) {
+            el.useTessBtn.classList.remove('hidden');
+            el.useTessBtn.textContent = 'SSD 검증 중…';
+            ensureTesseractWorker().then(async worker => {
+              if (!worker) {
+                el.useTessBtn.classList.add('hidden');
+                return;
+              }
+              try {
+                await worker.setParameters({
+                  tessedit_char_whitelist: '0123456789.',
+                  tessedit_pageseg_mode: '7',
+                });
+                const res = await worker.recognize(digitsCanvas);
+                const parsed = parseDigits(res?.data?.text || '');
+                lastTessValue = parsed;
+                const tag = activeModel === 'ssd' ? 'SSD' : 'ENG';
+                el.useTessBtn.textContent = parsed ? `${tag}: ${parsed} 적용` : `${tag}: 미감지`;
+                el.useTessBtn.disabled = !parsed;
+              } catch {
+                el.useTessBtn.classList.add('hidden');
+              }
+            });
+          }
+        } catch (err) {
+          console.error(err);
+          el.ocrStatusText.textContent = '분석 중 오류가 발생했습니다';
+          showToast('이미지 분석 오류');
+        } finally {
+          isScanning = false;
+          el.scanBtn.disabled = false;
+          el.scanIcon.classList.remove('hidden');
+          el.scanSpinner.classList.add('hidden');
+          el.scanBtnText.textContent = '자동 스캔하기';
+        }
+      }
+
+      // Camera Controls
+      async function startCamera() {
+        stopCamera();
+        el.cameraErrorText.textContent = '후면 카메라 연결 중…';
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          el.cameraErrorText.textContent = '이 브라우저에서는 카메라를 지원하지 않습니다. 사진 선택을 이용하세요.';
+          showToast('사진 선택 기능을 이용해 주세요');
+          return;
+        }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          });
+          el.cameraVideo.srcObject = stream;
+          await el.cameraVideo.play();
+          activeSource = 'camera';
+          el.detectedOverlayCanvas.classList.add('hidden');
+          el.cameraVideo.classList.remove('hidden');
+          el.liveHint.classList.remove('hidden');
+          el.emptyState.classList.add('hidden');
+          el.activeControls.classList.remove('hidden');
+          el.toggleCameraBtn.textContent = '카메라 끄기';
+        } catch (err) {
+          console.warn(err);
+          el.cameraErrorText.textContent = '카메라 권한이 거부되었습니다. 사진 선택으로 바로 스캔하세요.';
+          showToast('사진 선택을 이용해 주세요');
+        }
+      }
+
+      function stopCamera() {
+        if (stream) {
+          stream.getTracks().forEach(t => t.stop());
+          stream = null;
+        }
+        el.cameraVideo.srcObject = null;
+        el.liveHint.classList.add('hidden');
+      }
+
+      // Records Render
+      function renderRecords() {
+        const records = loadRecords();
+        el.recordCount.textContent = String(records.length);
+        el.exportCsvBtn.disabled = records.length === 0;
+
+        if (!records.length) {
+          el.recordsList.innerHTML = '';
+          el.emptyRecords.classList.remove('hidden');
+          return;
+        }
+        el.emptyRecords.classList.add('hidden');
+
+        el.recordsList.innerHTML = records.map(rec => {
+          const isPending = pendingDeleteId === rec.id;
+          const memoHtml = rec.memo
+            ? `<p class="mt-1 truncate text-xs text-slate-500">${escapeHtml(rec.memo)}</p>`
+            : '';
+          return `
+            <div class="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-baseline gap-1.5">
+                  <span class="tabular-nums text-xl font-bold text-slate-900">${escapeHtml(String(rec.value))}</span>
+                  <span class="text-xs font-medium text-slate-500">${escapeHtml(rec.unit)}</span>
+                  <span class="ml-1 rounded-full border border-teal-100 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800">${escapeHtml(rec.tag)}</span>
+                </div>
+                <p class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(formatDisplayTime(rec.timestamp))}</p>
+                ${memoHtml}
+              </div>
+              <button
+                type="button"
+                data-delete-id="${escapeHtml(rec.id)}"
+                class="delete-btn shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  isPending
+                    ? 'bg-rose-600 text-white'
+                    : 'border border-slate-200 bg-white text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600'
+                }"
+              >
+                ${isPending ? '삭제 확인' : '삭제'}
+              </button>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function handleSave() {
+        const rawVal = el.glucoseInput.value.trim().replace(',', '.');
+        const num = Number(rawVal);
+        if (!rawVal || Number.isNaN(num) || num <= 0) {
+          showToast('올바른 혈당 수치를 입력해 주세요');
+          el.glucoseInput.focus();
+          return;
+        }
+        if (selectedUnit === 'mg/dL' && (num < 10 || num > 999)) {
+          showToast('mg/dL 범위(10–999)를 확인해 주세요');
+          return;
+        }
+        if (selectedUnit === 'mmol/L' && (num < 0.5 || num > 55)) {
+          showToast('mmol/L 범위(0.5–55)를 확인해 주세요');
+          return;
+        }
+
+        const records = loadRecords();
+        records.unshift({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          value: rawVal,
+          unit: selectedUnit,
+          tag: selectedTag,
+          timestamp: el.timestampInput.value || getNowLocalInputValue(),
+          memo: el.memoInput.value.trim(),
+        });
+        saveRecords(records);
+        renderRecords();
+
+        el.glucoseInput.value = '';
+        el.memoInput.value = '';
+        el.timestampInput.value = getNowLocalInputValue();
+        el.verifyHint.classList.add('hidden');
+        showToast('혈당 기록이 저장되었습니다');
+      }
+
+      function exportCsv() {
+        const records = loadRecords();
+        if (!records.length) return;
+        const csvEscape = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const header = ['측정 시각', '혈당 수치', '단위', '측정 시점', '메모'].map(csvEscape).join(',');
+        const rows = records.map(r =>
+          [formatDisplayTime(r.timestamp), r.value, r.unit, r.tag, r.memo || ''].map(csvEscape).join(',')
+        );
+        const csv = '\uFEFF' + [header, ...rows].join('\r\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `blood-sugar-log-${getNowLocalInputValue().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('UTF-8 BOM CSV 파일을 내보냈습니다');
+      }
+
+      // Events
+      el.startCameraBtn.addEventListener('click', startCamera);
+      el.toggleCameraBtn.addEventListener('click', () => {
+        if (activeSource === 'camera' && !el.cameraVideo.classList.contains('hidden')) {
+          stopCamera();
+          activeSource = null;
+          el.cameraVideo.classList.add('hidden');
+          el.detectedOverlayCanvas.classList.add('hidden');
+          el.activeControls.classList.add('hidden');
+          el.emptyState.classList.remove('hidden');
+        } else {
+          startCamera();
+        }
+      });
+
+      el.photoInput.addEventListener('change', e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        stopCamera();
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const img = new Image();
+          img.onload = () => {
+            const c = document.createElement('canvas');
+            const maxDim = 960;
+            const scale = Math.min(1.0, maxDim / Math.max(img.width, img.height));
+            c.width = Math.round(img.width * scale);
+            c.height = Math.round(img.height * scale);
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            lastSourceCanvas = c;
+            activeSource = 'photo';
+            runAutoPipeline(c);
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      });
+
+      el.scanBtn.addEventListener('click', () => {
+        if (activeSource === 'camera' && el.cameraVideo.videoWidth > 0 && !el.cameraVideo.classList.contains('hidden')) {
+          const c = document.createElement('canvas');
+          const vw = el.cameraVideo.videoWidth;
+          const vh = el.cameraVideo.videoHeight;
+          const maxDim = 960;
+          const scale = Math.min(1.0, maxDim / Math.max(vw, vh));
+          c.width = Math.round(vw * scale);
+          c.height = Math.round(vh * scale);
+          c.getContext('2d').drawImage(el.cameraVideo, 0, 0, c.width, c.height);
+          lastSourceCanvas = c;
+          runAutoPipeline(c);
+        } else if (lastSourceCanvas) {
+          runAutoPipeline(lastSourceCanvas);
+        } else {
+          showToast('먼저 카메라를 켜거나 사진을 선택해 주세요');
+        }
+      });
+
+      el.thresholdSlider.addEventListener('input', () => {
+        el.thresholdVal.textContent = el.thresholdSlider.value;
+      });
+      el.rescanBtn.addEventListener('click', () => {
+        if (lastSourceCanvas) runAutoPipeline(lastSourceCanvas);
+        else showToast('분석할 사진이 없습니다');
+      });
+
+      el.useTessBtn.addEventListener('click', () => {
+        if (!lastTessValue) return;
+        el.glucoseInput.value = lastTessValue;
+        el.verifyHint.textContent = 'SSD/ENG 값 적용 · 기기와 대조 필수';
+        el.verifyHint.className = 'rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700';
+        showToast(`${lastTessValue} 적용됨`);
+      });
+
+      document.querySelectorAll('.unit-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedUnit = btn.dataset.unit;
+          document.querySelectorAll('.unit-btn').forEach(b => {
+            const active = b.dataset.unit === selectedUnit;
+            b.className = active
+              ? 'unit-btn flex-1 rounded-lg border border-teal-700 bg-teal-700 text-xs font-bold text-white transition'
+              : 'unit-btn flex-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 transition hover:bg-slate-50';
+          });
+        });
+      });
+
+      document.querySelectorAll('.tag-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedTag = btn.dataset.tag;
+          document.querySelectorAll('.tag-btn').forEach(b => {
+            const active = b.dataset.tag === selectedTag;
+            b.className = active
+              ? 'tag-btn min-h-[34px] rounded-full border border-teal-700 bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 transition'
+              : 'tag-btn min-h-[34px] rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50';
+          });
+        });
+      });
+
+      el.glucoseInput.addEventListener('input', () => {
+        if (!el.verifyHint.classList.contains('hidden')) {
+          el.verifyHint.textContent = '직접 확인/수정됨';
+          el.verifyHint.className = 'rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700';
+        }
+      });
+
+      el.setNowBtn.addEventListener('click', () => {
+        el.timestampInput.value = getNowLocalInputValue();
+      });
+
+      el.saveBtn.addEventListener('click', handleSave);
+      el.exportCsvBtn.addEventListener('click', exportCsv);
+
+      el.recordsList.addEventListener('click', e => {
+        const btn = e.target.closest('.delete-btn');
+        if (!btn) return;
+        const id = btn.dataset.deleteId;
+        if (pendingDeleteId === id) {
+          clearTimeout(deleteTimer);
+          pendingDeleteId = null;
+          saveRecords(loadRecords().filter(r => r.id !== id));
+          renderRecords();
+          showToast('기록이 삭제되었습니다');
+        } else {
+          pendingDeleteId = id;
+          renderRecords();
+          clearTimeout(deleteTimer);
+          deleteTimer = setTimeout(() => {
+            pendingDeleteId = null;
+            renderRecords();
+          }, 3000);
+        }
+      });
+
+      // Init
+      el.timestampInput.value = getNowLocalInputValue();
+      renderRecords();
+    })();
+  </script>
+</body>
+</html>
+```
